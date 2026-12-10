@@ -6,3 +6,4 @@ data/
 .pytest_cache/
 .streamlit/secrets.toml
 replay/output/
+.olympus/
