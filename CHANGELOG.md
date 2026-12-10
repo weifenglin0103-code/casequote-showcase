@@ -5,6 +5,8 @@
 
 ## 2026-12-10
 
+- **16:37** — **新增瀏覽器版 Secrets 產生器，管理者登入頁提示雲端設定方式** — Claude (`8d8295b`)
+  - 異動檔案：`README.md`, `casemgr/login_page.py`, `scripts/secrets_generator.html`
 - **16:34** — **登入頁改為左右分欄卡片、示範帳號一鍵開通、每日到期提醒** — Claude (`522255c`)
   - 異動檔案：`README.md`, `casemgr/dashboard_pages.py`, `casemgr/login_page.py`, `casemgr/reminders.py`, `package.json`, `scripts/daily_reminders.py`, `scripts/demo_accounts.py`, `tests/test_autoassign_ui.py`, `tests/test_demo_accounts.py`, `tests/test_reminders.py`
 - **16:28** — **新增工作台、案件看板、客戶主檔、行事曆與甘特圖；修正中文檔名** — Claude (`9820f40`)
