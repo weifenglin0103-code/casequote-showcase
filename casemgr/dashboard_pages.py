@@ -16,6 +16,8 @@ import streamlit as st
 from . import dashboards as D
 from .autoassign import safe_text
 from .cases import LOST, STAGES
+from .mailer import MailSettings
+from .reminders import due_items, is_workday, send_daily
 from .report import todo_items
 
 PAGES = {
@@ -90,6 +92,22 @@ def _workbench(conn, cfg, tid, me, today):
     with c2:
         st.subheader("近 6 個月成交金額")
         _won_trend(conn, tid, today)
+    with st.expander("每日到期提醒"):
+        items = due_items(conn, cfg, tid, today)
+        st.caption("每天由排程（npm run reminders）寄給負責業務，並寄彙總給業務主管；週末與假日不寄，"
+                   "逾期項目第一次提醒後每 7 天重寄。寄信模式依 MAIL_MODE。")
+        if not is_workday(today, cfg):
+            st.info("基準日不是工作日，排程不會寄出提醒。")
+        if items:
+            st.dataframe(pd.DataFrame(items)[["責任人", "案號", "客戶", "事件", "狀態", "期限"]], width="stretch", hide_index=True)
+            if st.button("立即寄出今日提醒", key="send_reminders"):
+                try:
+                    r = send_daily(conn, cfg, MailSettings.from_env(), tid, today, actor=name)
+                    st.success("；".join(f"{x['to']}：{x['status']}" for x in r.get("results", [])) or r.get("skipped", "完成"))
+                except Exception as e:  # noqa: BLE001
+                    st.error(str(e))
+        else:
+            st.success("今天沒有需要提醒的項目（已提醒過的逾期項目 7 天後才會重寄）。")
     if role == D.ROLE_GM:
         st.subheader("業務成交排行")
         rank = D.sales_ranking(conn, tid)
