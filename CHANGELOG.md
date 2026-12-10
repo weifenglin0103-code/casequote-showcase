@@ -5,6 +5,8 @@
 
 ## 2026-12-10
 
+- **16:51** — **Supabase 新版 secret key 只放 apikey 標頭** — Claude (`088b6fb`)
+  - 異動檔案：`casemgr/cred_store.py`
 - **16:51** — **帳號改為邀請碼開通、信箱登入，憑證可同步到 Supabase** — Claude (`c3ad2fb`)
   - 異動檔案：`README.md`, `casemgr/cred_store.py`, `casemgr/dashboard_pages.py`, `casemgr/db.py`, `casemgr/invite_ui.py`, `casemgr/invites.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `docs/supabase_credentials.sql`, `tests/test_autoassign_ui.py`, `tests/test_invites.py`
 - **16:42** — **登入卡片左側深色底改由欄位撐滿高度** — Claude (`8a22316`)
