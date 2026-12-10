@@ -22,9 +22,10 @@ _ENTRY_STYLE = """
     border: 1px solid #dce5ec; box-shadow: 0 12px 32px rgba(23, 43, 61, .10);
 }
 .st-key-auth_card [data-testid="stColumn"] { align-self: stretch; }
+.st-key-auth_card [data-testid="stColumn"]:first-child { background: #172036; display: flex; flex-direction: column; justify-content: center; }
 .st-key-auth_entry .st-key-auth_hero {
-    height: 100%; min-height: 22rem; justify-content: center;
-    padding: clamp(1.5rem, 4vw, 2.75rem); background: #172036;
+    min-height: 20rem; justify-content: center;
+    padding: clamp(1.5rem, 4vw, 2.75rem);
 }
 .st-key-auth_hero h1 { color: #f8fafc; font-size: clamp(1.8rem, 4vw, 2.5rem); padding: 0; }
 .st-key-auth_hero p, .st-key-auth_hero strong { color: #c9d3e3; }
