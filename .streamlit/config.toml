@@ -1,0 +1,19 @@
+[server]
+# 防跨站請求偽造
+enableXsrfProtection = true
+# 上傳上限（MB）。實際會上傳的是案件追蹤表（約 10 KB）、訪談素材 zip（約 25 KB）與設定 xlsx，
+# 50 MB 對正式資料量仍有餘裕，又比預設 200 MB 小，降低被濫傳耗盡記憶體的風險。
+maxUploadSize = 50
+
+[client]
+toolbarMode = "minimal"
+# 畫面上的錯誤只顯示通用訊息，不顯示堆疊追蹤與內部細節（詳細內容只留在伺服器日誌）
+showErrorDetails = "none"
+
+[theme]
+base = "light"
+primaryColor = "#08756D"
+backgroundColor = "#F4F7FB"
+secondaryBackgroundColor = "#EDF2F8"
+textColor = "#18283B"
+font = "sans serif"

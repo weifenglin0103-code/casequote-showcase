@@ -1,0 +1,205 @@
+"""Shared visual styles for the Streamlit workspace."""
+
+from html import escape
+
+import streamlit as st
+
+
+_STYLES = """
+<style>
+:root {
+    --workspace-ink: #18283b;
+    --workspace-muted: #516477;
+    --workspace-navy: #11263d;
+    --workspace-teal: #08756d;
+    --workspace-line: #d7e1eb;
+    --workspace-surface: #fff;
+}
+
+[data-testid="stAppViewContainer"] {
+    background: radial-gradient(ellipse at 86% 0%, #e9f5f3 0, transparent 36%), #f4f7fb;
+}
+
+[data-testid="stMainBlockContainer"] {
+    max-width: 89rem;
+    padding-top: clamp(2.75rem, 5vw, 4.25rem);
+    padding-inline: clamp(1rem, 4vw, 3.25rem);
+    padding-bottom: 3.5rem;
+}
+
+[data-testid="stSidebar"] {
+    background: #fbfdff;
+    border-right: 1px solid var(--workspace-line);
+}
+
+[data-testid="stSidebarUserContent"] {
+    padding: 1.1rem 1rem 1.5rem;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_"] button {
+    min-height: 2.25rem;
+    justify-content: flex-start;
+    text-align: left;
+    padding: .25rem .65rem;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="tertiary"]:hover {
+    background: #edf4f8;
+    color: var(--workspace-ink);
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"] {
+    background: #deeeec;
+    border-color: #adcfca;
+    color: #095e58;
+    font-weight: 700;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"]:hover {
+    background: #cce5e1;
+}
+
+[data-testid="stHeader"] {
+    background: rgba(244, 247, 251, .94);
+    border-bottom: 1px solid rgba(215, 225, 235, .65);
+}
+
+[data-testid="stForm"],
+[data-testid="stVerticalBlockBorderWrapper"],
+[data-testid="stExpander"] details {
+    background: var(--workspace-surface);
+    border-color: var(--workspace-line);
+    border-radius: .85rem;
+}
+
+[data-testid="stForm"],
+[data-testid="stExpander"] details {
+    box-shadow: 0 2px 5px rgba(17, 38, 61, .04);
+}
+
+[data-testid="stMetric"] {
+    background: var(--workspace-surface);
+    border: 1px solid var(--workspace-line);
+    border-radius: .85rem;
+    padding: .95rem 1.1rem;
+    min-height: 5.5rem;
+}
+
+[data-testid="stMetricLabel"] {
+    color: var(--workspace-muted);
+    font-weight: 600;
+}
+
+[data-testid="stMetricValue"] {
+    color: var(--workspace-ink);
+    font-size: clamp(1.35rem, 2.7vw, 2rem);
+    font-weight: 680;
+    font-variant-numeric: tabular-nums;
+}
+
+[data-testid="stDataFrame"] {
+    border-radius: .75rem;
+}
+
+:is([data-testid="stButton"], [data-testid="stDownloadButton"], [data-testid="stFormSubmitButton"]) button {
+    min-height: 2.55rem;
+    border-radius: .6rem;
+    font-weight: 620;
+}
+
+:is(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid var(--workspace-teal);
+    outline-offset: 2px;
+}
+
+.workspace-page-heading {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: linear-gradient(112deg, #11263d, #123950 72%, #144d53);
+    color: #fff;
+    border: 1px solid #234357;
+    border-radius: 1rem;
+    box-shadow: 0 10px 24px rgba(17, 38, 61, .10);
+    padding: clamp(1.3rem, 4vw, 2.2rem) clamp(1.2rem, 4vw, 2.5rem);
+    margin: 0 0 .5rem;
+}
+
+.workspace-page-heading::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 22rem;
+    height: 22rem;
+    right: -4rem;
+    top: -12rem;
+    border: 1px solid rgba(184, 237, 229, .19);
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.6rem rgba(184, 237, 229, .06),
+                0 0 0 3.3rem rgba(184, 237, 229, .05);
+    pointer-events: none;
+}
+
+.workspace-page-heading .workspace-page-section {
+    display: block;
+    color: #aee7db;
+    font-size: .82rem;
+    font-weight: 660;
+    letter-spacing: .09em;
+    margin-bottom: .45rem;
+}
+
+.workspace-page-heading h1 {
+    color: inherit;
+    margin: 0;
+    padding: 0;
+    font-size: clamp(1.55rem, 4vw, 2.5rem);
+    line-height: 1.25;
+    font-weight: 720;
+}
+
+.workspace-page-heading p {
+    max-width: 45rem;
+    margin: .65rem 0 0;
+    color: #e2edf4;
+    font-size: .98rem;
+    line-height: 1.6;
+}
+
+@media (max-width: 640px) {
+    [data-testid="stMainBlockContainer"] {
+        padding-inline: .9rem;
+    }
+
+    .workspace-page-heading::after {
+        right: -13rem;
+    }
+
+    [data-testid="stMetric"] {
+        min-height: auto;
+        padding: .75rem .85rem;
+    }
+
+    [data-testid="stMetricLabel"] p {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+}
+</style>
+"""
+
+
+def apply_styles() -> None:
+    """Apply the shared design to the entire Streamlit page."""
+    st.html(_STYLES)
+
+
+def page_heading(title: str, description: str, section: str) -> None:
+    """Render a consistent heading for the current workspace view."""
+    st.html(f"""
+    <section class="workspace-page-heading" aria-label="{escape(title)}">
+        <span class="workspace-page-section">{escape(section)}</span>
+        <h1>{escape(title)}</h1>
+        <p>{escape(description)}</p>
+    </section>
+    """)

@@ -1,0 +1,318 @@
+{
+  "_說明": "題目 10/14 回放用：12 筆新案從「訪談素材_0915-1013」逐句抄錄的候選值。每個值都附來源檔與原句，沒有出現在素材的欄位不填。候選值只是整理結果，仍要業務在系統逐欄確認後才能試算（逐字稿 [03:35]）。需要判斷的地方（例如選項對不上、模糊日期、只說「整間」沒寫坪數）只記原句，不自行換算。",
+  "tenants": {
+    "LY": [
+      {
+        "company": "森果生活", "email": "tsai.yc@senguo.example.com", "first_contact": "2026-10-08", "owner": "林佑廷",
+        "sources": [
+          {"file": "錄音_1008_1400.txt", "candidates": [
+            {"field": "contact_name", "value": "蔡雅筑", "quote": "蔡雅筑：好，沒問題。"},
+            {"field": "contact_email", "value": "tsai.yc@senguo.example.com", "quote": "信箱是 tsai.yc@senguo.example.com？／對。"},
+            {"field": "contact_phone", "value": "02-2758-3301", "quote": "電話 02-2758-3301，分機我再給你。"},
+            {"field": "current_status", "value": "自營", "quote": "現在客服是我們自己的團隊在接，六個人"},
+            {"field": "service_hours", "value": "每日12小時", "quote": "我想要每天，早上九點到晚上九點，週末也要。"},
+            {"field": "channel", "value": "電話+文字", "quote": "渠道呢？電話跟文字都要嗎？／都要。"},
+            {"field": "outbound", "value": false, "quote": "外撥會需要嗎？／暫時不用，先把進線接好就好。"},
+            {"field": "peak_calls_per_hour", "value": 80, "approximate": true, "quote": "我印象中一個小時大概八十通左右"},
+            {"field": "avg_handle_min", "value": 5, "quote": "系統上看平均處理時間是五分鐘，含打字記錄。"},
+            {"field": "peak_months", "value": "11、12月", "quote": "十一、十二月，雙十一跟年底檔期"},
+            {"field": "start_date", "value": "2026-12-01", "quote": "希望十二月一號就能開始"},
+            {"field": "contract_months", "value": 12, "quote": "先簽一年，做得好再續。"},
+            {"field": "report_freq", "value": "週報", "quote": "週報就好，月底再一份月度檢討。"},
+            {"field": "answer_rate_target", "value": 90, "quote": "委外之後希望至少九成。"},
+            {"field": "language", "value": "國語", "quote": "國語就可以，偶爾有台語的長輩"},
+            {"field": "budget", "value": 17000000, "approximate": true, "quote": "一年含所有費用，不含稅，抓一千七百萬左右。"}
+          ]},
+          {"file": "信件_A7.eml", "candidates": [
+            {"field": "client_company", "value": "森果生活百貨股份有限公司", "quote": "森果生活百貨股份有限公司（信末署名）"},
+            {"field": "peak_calls_per_hour", "value": 100, "quote": "尖峰其實是一小時 100 通，請以 100 通估算。"},
+            {"field": "service_hours", "value": "每日12小時", "quote": "每天 9:00–21:00"},
+            {"field": "channel", "value": "電話+文字", "quote": "電話加文字"},
+            {"field": "contract_months", "value": 12, "quote": "一年"},
+            {"field": "start_date", "value": "2026-12-01", "quote": "12/1 開始"}
+          ]}
+        ]
+      },
+      {
+        "company": "暖丘寵物", "email": "liang.cs@nuanqiu-pet.example.com", "first_contact": "2026-10-05", "owner": "黃冠宇",
+        "sources": [
+          {"file": "筆記_冠宇_1005.txt", "candidates": [
+            {"field": "contact_name", "value": "梁芷瑄", "quote": "暖丘寵物 梁芷瑄 10/5 電話"},
+            {"field": "contact_email", "value": "liang.cs@nuanqiu-pet.example.com", "quote": "liang.cs@nuanqiu-pet.example.com、04-2326-1188"},
+            {"field": "contact_phone", "value": "04-2326-1188", "quote": "liang.cs@nuanqiu-pet.example.com、04-2326-1188"},
+            {"field": "current_status", "value": "新設", "quote": "新開的電商品牌，以前沒有客服（新設）"},
+            {"field": "channel", "value": "文字", "quote": "只要文字客服（官網＋LINE），不用電話"},
+            {"field": "service_hours", "value": "平日日班", "quote": "平日上班時間"},
+            {"field": "peak_calls_per_hour", "value": 20, "approximate": true, "quote": "尖峰一小時大概 20 則"},
+            {"field": "avg_handle_min", "value": 8, "quote": "一則處理 8 分鐘"},
+            {"field": "start_date", "value": "2026-11-16", "quote": "11/16 開始"},
+            {"field": "contract_months", "value": 12, "quote": "合約 12 個月"},
+            {"field": "budget", "value": 1500000, "quote": "預算 150 萬（未稅）"},
+            {"field": "report_freq", "value": "月報", "quote": "月報"}
+          ]},
+          {"file": "信件_B2.eml", "candidates": [
+            {"field": "client_company", "value": "暖丘寵物用品有限公司", "quote": "暖丘寵物用品有限公司 梁芷瑄（轉寄原信署名）"},
+            {"field": "channel", "value": "文字", "quote": "官網與 LINE 文字客服"},
+            {"field": "service_hours", "value": "平日日班", "quote": "週一至週五 9:00–18:00"},
+            {"field": "report_freq", "value": "月報", "quote": "每月提供月報"},
+            {"field": "start_date", "value": "2026-11-16", "quote": "11/16 開始"}
+          ]},
+          {"file": "筆記_佑廷_1007.txt", "candidates": [
+            {"field": "contract_months", "value": 6, "quote": "合約先簽「6 個月」試試看，不是 12 個月"},
+            {"field": "budget", "value": 1500000, "quote": "預算一樣 150 萬"}
+          ]}
+        ]
+      },
+      {
+        "company": "晨熙旅行社", "email": "tu.mc@chenxi-travel.example.com", "first_contact": "2026-10-12", "owner": "黃冠宇",
+        "sources": [
+          {"file": "信件_D4.eml", "candidates": [
+            {"field": "client_company", "value": "晨熙旅行社有限公司", "quote": "晨熙旅行社有限公司 客服主任 杜孟潔"},
+            {"field": "contact_name", "value": "杜孟潔", "quote": "晨熙旅行社有限公司 客服主任 杜孟潔"},
+            {"field": "contact_phone", "value": "02-2562-4410", "quote": "02-2562-4410"},
+            {"field": "service_hours", "value": "全年24小時", "quote": "全年無休 24 小時，電話服務"},
+            {"field": "channel", "value": "電話", "quote": "全年無休 24 小時，電話服務"},
+            {"field": "peak_calls_per_hour", "value": 10, "approximate": true, "quote": "尖峰每小時約 10 通"},
+            {"field": "avg_handle_min", "value": 6, "quote": "平均每通 6 分鐘"},
+            {"field": "language", "value": "國語、英語", "quote": "語言：國語、英語"},
+            {"field": "contract_months", "value": 12, "quote": "合約一年，11 月 2 日開始"},
+            {"field": "start_date", "value": "2026-11-02", "quote": "合約一年，11 月 2 日開始"},
+            {"field": "budget", "value": 6000000, "quote": "預算新台幣 600 萬元（未稅）"}
+          ]},
+          {"file": "錄音_1013_1030.txt", "candidates": [
+            {"field": "service_hours", "value": "全年24小時", "quote": "對，旅客出國遇到狀況隨時會打來，半夜也要有人接。"},
+            {"field": "peak_calls_per_hour", "value": 10, "approximate": true, "quote": "尖峰大概一小時十通？／差不多"},
+            {"field": "avg_handle_min", "value": 6, "quote": "平均一通六分鐘。"},
+            {"field": "peak_months", "value": "1、2月與7、8月", "quote": "寒暑假會多一點，就是一、二月跟七、八月。"},
+            {"field": "channel", "value": "電話", "quote": "先只要電話。"},
+            {"field": "language", "value": "國語、英語", "quote": "語言要國語跟英語"},
+            {"field": "budget", "value": 6000000, "quote": "預算六百萬未稅，都跟信上一樣。／對。"}
+          ]}
+        ]
+      },
+      {
+        "company": "宏霖保經", "email": "cheng.pw@honglin-ins.example.com", "first_contact": "2026-10-12", "owner": "陳郁婷",
+        "review_note": "筆記由陳郁婷記錄，負責業務待核對",
+        "sources": [
+          {"file": "筆記_郁婷_1012.txt", "candidates": [
+            {"field": "client_company", "value": "宏霖保險經紀人股份有限公司", "quote": "10/12 宏霖保經（宏霖保險經紀人股份有限公司）"},
+            {"field": "contact_name", "value": "鄭博文", "quote": "鄭博文（客服部經理）"},
+            {"field": "contact_email", "value": "cheng.pw@honglin-ins.example.com", "quote": "cheng.pw@honglin-ins.example.com / 02-2508-7720"},
+            {"field": "contact_phone", "value": "02-2508-7720", "quote": "cheng.pw@honglin-ins.example.com / 02-2508-7720"},
+            {"field": "current_status", "value": "自營", "quote": "目前自營，客服 4 人，想委外"},
+            {"field": "service_hours", "value": "平日日班", "quote": "平日白天就好（週一到五 9-18）"},
+            {"field": "channel", "value": "電話", "quote": "電話為主，不用文字"},
+            {"field": "outbound", "value": true, "quote": "要外撥！保單續約提醒"},
+            {"field": "peak_calls_per_hour", "value": 30, "approximate": true, "quote": "尖峰一小時 30 通左右，平均 6 分鐘"},
+            {"field": "avg_handle_min", "value": 6, "quote": "尖峰一小時 30 通左右，平均 6 分鐘"},
+            {"field": "language", "value": "國語、台語", "quote": "國語＋台語（客戶很多長輩）"},
+            {"field": "contract_months", "value": 24, "quote": "合約想簽兩年"},
+            {"field": "start_date", "value": "明年一月中", "approximate": true, "quote": "明年一月中開始"},
+            {"field": "report_freq", "value": "月報", "quote": "月報"}
+          ]}
+        ]
+      }
+    ],
+    "NX": [
+      {
+        "company": "青禾基金會", "email": "chien.pc@qinghe-fdn.example.com", "first_contact": "2026-10-01", "owner": "鄭承恩",
+        "review_note": "筆記由許芷寧記錄，轉寄信請鄭承恩接手；負責業務待核對",
+        "sources": [
+          {"file": "筆記_芷寧_1001.txt", "candidates": [
+            {"field": "contact_name", "value": "簡佩君", "quote": "青禾基金會 簡佩君 10/1"},
+            {"field": "contact_email", "value": "chien.pc@qinghe-fdn.example.com", "quote": "chien.pc@qinghe-fdn.example.com 02-2311-0569"},
+            {"field": "contact_phone", "value": "02-2311-0569", "quote": "chien.pc@qinghe-fdn.example.com 02-2311-0569"},
+            {"field": "event_name", "value": "公益講座", "quote": "公益講座，下個月第一個週六，下午"},
+            {"field": "start_date", "value": "2026-11-07", "quote": "下個月第一個週六（10/1 發言 → 11/7）"},
+            {"field": "venue", "value": "基金會一樓多功能教室", "quote": "地點：基金會一樓多功能教室（室內）"},
+            {"field": "outdoor", "value": false, "quote": "基金會一樓多功能教室（室內）"},
+            {"field": "guests", "value": 150, "approximate": true, "quote": "約 150 人"},
+            {"field": "need_sound", "value": true, "quote": "要音響、要燈光，不用舞台"},
+            {"field": "need_light", "value": true, "quote": "要音響、要燈光，不用舞台"},
+            {"field": "need_stage", "value": false, "quote": "要音響、要燈光，不用舞台"},
+            {"field": "extra_halfdays", "value": 0, "quote": "當天進場"},
+            {"field": "budget", "value": 60000, "quote": "預算 6 萬未稅"}
+          ]},
+          {"file": "信件_F6.eml", "candidates": [
+            {"field": "client_company", "value": "青禾社會福利基金會", "quote": "青禾社會福利基金會 簡佩君（轉寄原信署名）"},
+            {"field": "guests", "value": 150, "approximate": true, "quote": "約 150 人，室內，需要音響"},
+            {"field": "outdoor", "value": false, "quote": "約 150 人，室內，需要音響"},
+            {"field": "need_sound", "value": true, "quote": "約 150 人，室內，需要音響"},
+            {"field": "start_date", "value": "2026-11-07", "quote": "日期下個月第一個週六下午（10/1 來信 → 11/7）"},
+            {"field": "budget", "value": 60000, "quote": "預算 6 萬元未稅"}
+          ]},
+          {"file": "筆記_承恩_1006.txt", "candidates": [
+            {"field": "need_light", "value": false, "quote": "燈光不用了！教室本身燈夠亮，省預算"},
+            {"field": "need_sound", "value": true, "quote": "音響還是要"}
+          ]}
+        ]
+      },
+      {
+        "company": "沐光科技", "email": "ma.hy@muguang-tech.example.com", "first_contact": "2026-10-12", "owner": "吳昱辰",
+        "sources": [
+          {"file": "錄音_1012_1500.txt", "candidates": [
+            {"field": "contact_name", "value": "馬欣怡", "quote": "馬小姐您好，我是霓汐活動的吳昱辰"},
+            {"field": "contact_email", "value": "ma.hy@muguang-tech.example.com", "quote": "信箱 ma.hy@muguang-tech.example.com，電話 03-578-2266。／對"},
+            {"field": "contact_phone", "value": "03-578-2266", "quote": "電話 03-578-2266。／對，那是我分機的總機。"},
+            {"field": "event_name", "value": "尾牙", "quote": "我們今年尾牙想換一家做"},
+            {"field": "start_date", "value": "2027-01-22", "quote": "一月二十二號，禮拜五晚上。"},
+            {"field": "venue", "value": "信義會館三樓宴會廳", "quote": "信義會館三樓宴會廳，已經訂好了。"},
+            {"field": "guests", "value": 350, "approximate": true, "quote": "全公司加眷屬，三百五十人上下吧，名單還在統計。"},
+            {"field": "need_stage", "value": true, "quote": "舞台、音響、燈光都要我們準備嗎？／都要"},
+            {"field": "need_sound", "value": true, "quote": "舞台、音響、燈光都要我們準備嗎？／都要"},
+            {"field": "need_light", "value": true, "quote": "都要，燈光一定要好看"},
+            {"field": "extra_halfdays", "value": 1, "quote": "前一天下午可以進去……那就是多半天的進場。"},
+            {"field": "exec_days", "value": 1, "quote": "活動本身就一個晚上。"},
+            {"field": "outdoor", "value": false, "quote": "室內活動，不用雨備。"},
+            {"field": "closing_report", "value": true, "quote": "活動結束需要結案報告嗎？／要"},
+            {"field": "budget", "value": 260000, "quote": "硬體跟執行的部分，二十六萬以內，不含稅。"}
+          ]},
+          {"file": "信件_E1.eml", "candidates": [
+            {"field": "client_company", "value": "沐光科技股份有限公司", "quote": "沐光科技股份有限公司 人資部 馬欣怡"},
+            {"field": "guests", "value": 420, "quote": "含眷屬總共 420 人，請以 420 人規劃。"}
+          ]}
+        ]
+      },
+      {
+        "company": "拓岳建設", "email": "lin.kl@tuoyue-build.example.com", "first_contact": "2026-10-13", "owner": "吳昱辰",
+        "sources": [
+          {"file": "筆記_昱辰_1013.txt", "candidates": [
+            {"field": "client_company", "value": "拓岳建設股份有限公司", "quote": "拓岳建設股份有限公司 林冠霖 10/13"},
+            {"field": "contact_name", "value": "林冠霖", "quote": "拓岳建設股份有限公司 林冠霖 10/13"},
+            {"field": "contact_email", "value": "lin.kl@tuoyue-build.example.com", "quote": "lin.kl@tuoyue-build.example.com、02-8780-3355"},
+            {"field": "contact_phone", "value": "02-8780-3355", "quote": "lin.kl@tuoyue-build.example.com、02-8780-3355"},
+            {"field": "event_name", "value": "新案開工典禮", "quote": "新案開工典禮，12/12（六）上午"},
+            {"field": "start_date", "value": "2026-12-12", "quote": "新案開工典禮，12/12（六）上午"},
+            {"field": "venue", "value": "林口基地現場", "quote": "地點：林口基地現場，戶外"},
+            {"field": "outdoor", "value": true, "quote": "地點：林口基地現場，戶外"},
+            {"field": "guests", "value": 250, "quote": "來賓 250 人（含貴賓、媒體）"},
+            {"field": "need_stage", "value": true, "quote": "舞台、音響、燈光都要（有記者拍照）"},
+            {"field": "need_sound", "value": true, "quote": "舞台、音響、燈光都要（有記者拍照）"},
+            {"field": "need_light", "value": true, "quote": "舞台、音響、燈光都要（有記者拍照）"},
+            {"field": "extra_halfdays", "value": 2, "quote": "前一天整天進場搭台（＝2 個半天）"},
+            {"field": "closing_report", "value": false, "quote": "不用結案報告"},
+            {"field": "budget", "value": 230000, "quote": "預算 23 萬未稅"}
+          ]}
+        ]
+      },
+      {
+        "company": "北岸大學校友總會", "email": null, "first_contact": "2026-10-12", "owner": "許芷寧",
+        "sources": [
+          {"file": "錄音_1012_1130.txt", "candidates": [
+            {"field": "contact_name", "value": "王靜宜", "quote": "王老師您好，我是霓汐活動的許芷寧"},
+            {"field": "contact_phone", "value": "02-2366-5108", "quote": "電話就打這支 02-2366-5108。"},
+            {"field": "event_name", "value": "校友回娘家", "quote": "喔對，校友回娘家的活動。"},
+            {"field": "start_date", "value": "2026-11-28", "quote": "活動日期是十一月二十八號星期六嗎？／對"},
+            {"field": "venue", "value": "學校中央草坪", "quote": "在學校中央草坪，戶外，白天辦"},
+            {"field": "outdoor", "value": true, "quote": "在學校中央草坪，戶外，白天辦"},
+            {"field": "guests", "value": 1200, "approximate": true, "quote": "今年應該一千二上下。"},
+            {"field": "need_stage", "value": true, "quote": "舞台跟音響要，白天不用燈光。"},
+            {"field": "need_sound", "value": true, "quote": "舞台跟音響要，白天不用燈光。"},
+            {"field": "need_light", "value": false, "quote": "舞台跟音響要，白天不用燈光。"},
+            {"field": "extra_halfdays", "value": 0, "quote": "當天早上就好，學校不讓前一天進。"},
+            {"field": "budget", "value": 400000, "quote": "總會給的是四十萬，未稅。"}
+          ]}
+        ]
+      }
+    ],
+    "MQ": [
+      {
+        "company": "拾穗文創", "email": "huang.sh@shisui-studio.example.com", "first_contact": "2026-10-06", "owner": "楊子毅",
+        "sources": [
+          {"file": "錄音_1006_1100.txt", "candidates": [
+            {"field": "client_company", "value": "拾穗文創有限公司", "quote": "關於拾穗文創有限公司迪化街的展示間"},
+            {"field": "contact_name", "value": "黃詩涵", "quote": "黃詩涵：你好。"},
+            {"field": "contact_email", "value": "huang.sh@shisui-studio.example.com", "quote": "信箱 huang.sh@shisui-studio.example.com，電話 02-2550-7731"},
+            {"field": "contact_phone", "value": "02-2550-7731", "quote": "信箱 huang.sh@shisui-studio.example.com，電話 02-2550-7731"},
+            {"field": "site_type", "value": "展示間", "quote": "迪化街的展示間（設定檔選項只有住宅／辦公室／店面，需業務判斷）"},
+            {"field": "site_address", "value": "迪化街", "quote": "拾穗文創有限公司迪化街的展示間"},
+            {"field": "total_ping", "value": 25, "quote": "我們空間二十五坪"},
+            {"field": "demo_ping", "value": 10, "approximate": true, "quote": "前半部原本的隔間要拆掉，大概十坪。"},
+            {"field": "elec_ping", "value": 25, "quote": "水電、木作、油漆都整間做？／對，整間二十五坪都要。"},
+            {"field": "wood_ping", "value": 25, "quote": "水電、木作、油漆都整間做？／對，整間二十五坪都要。"},
+            {"field": "paint_ping", "value": 25, "quote": "水電、木作、油漆都整間做？／對，整間二十五坪都要。"},
+            {"field": "material_grade", "value": "高", "quote": "要高等級，這是品牌門面"},
+            {"field": "with_design", "value": true, "quote": "設計也要我們做？／要。"},
+            {"field": "start_date", "value": "2026-11-16", "quote": "十一月十六號開工，十二月三十一號前完工"},
+            {"field": "target_finish_date", "value": "2026-12-31", "quote": "十一月十六號開工，十二月三十一號前完工"},
+            {"field": "budget", "value": 1100000, "quote": "一百一十萬以內，未稅。"}
+          ]},
+          {"file": "筆記_子毅_1008.txt", "candidates": [
+            {"field": "material_grade", "value": "中", "quote": "材料用中等級應該就可以？（我自己的判斷，還沒問客戶）"}
+          ]}
+        ]
+      },
+      {
+        "company": "白日咖啡", "email": "ho.py@bairi-coffee.example.com", "first_contact": "2026-10-07", "owner": "張凱文",
+        "sources": [
+          {"file": "錄音_1007_1600.txt", "candidates": [
+            {"field": "contact_name", "value": "何品妍", "quote": "何小姐，這間就是二號店的空間嗎？"},
+            {"field": "contact_email", "value": "ho.py@bairi-coffee.example.com", "quote": "聯絡信箱是 ho.py@bairi-coffee.example.com 對嗎？／對"},
+            {"field": "contact_phone", "value": "02-2731-9087", "quote": "對，電話 02-2731-9087。"},
+            {"field": "site_address", "value": "大安區", "quote": "對，大安區這間，原本是服飾店"},
+            {"field": "total_ping", "value": 35, "quote": "房東給的是一百一十五平方公尺（115 ÷ 3.3058 ≈ 34.8，依設定檔四捨五入到 35 坪；原值 115 m²）"},
+            {"field": "demo_ping", "value": "整間（待確認實際坪數）", "approximate": true, "quote": "整間都拆，地板天花板都不要了。"},
+            {"field": "elec_ping", "value": "整間（待確認實際坪數）", "approximate": true, "quote": "整間重拉，吧台那邊要加迴路。"},
+            {"field": "wood_ping", "value": 20, "approximate": true, "quote": "木作大概二十坪的範圍，其他地方留空。"},
+            {"field": "paint_ping", "value": "整間（待確認實際坪數）", "approximate": true, "quote": "油漆整間？／整間。"},
+            {"field": "material_grade", "value": "中", "quote": "中等就好，不用太高級，但要耐用。"},
+            {"field": "with_design", "value": true, "quote": "要你們設計，我們沒有圖。"},
+            {"field": "start_date", "value": "2026-11-02", "quote": "房東說十一月二號交屋，那天就可以開工。"},
+            {"field": "target_finish_date", "value": "2026-12-10", "quote": "最好十二月十號前，聖誕節前要試營運。"},
+            {"field": "budget", "value": 1200000, "quote": "裝潢全部，一百二十萬，未稅。家具我們自己買。"}
+          ]},
+          {"file": "信件_J5.eml", "candidates": [
+            {"field": "client_company", "value": "白日咖啡有限公司", "quote": "白日咖啡有限公司 何品妍"},
+            {"field": "target_finish_date", "value": "2026-12-20", "quote": "完工日請改成 12/20"}
+          ]}
+        ]
+      },
+      {
+        "company": "恆青聯合會計師事務所", "email": "chou.cw@hengqing-cpa.example.com", "first_contact": "2026-10-13", "owner": "劉沛涵",
+        "sources": [
+          {"file": "筆記_沛涵_1013.txt", "candidates": [
+            {"field": "client_company", "value": "恆青聯合會計師事務所", "quote": "10/13 恆青聯合會計師事務所 周家瑋（行政經理）"},
+            {"field": "contact_name", "value": "周家瑋", "quote": "周家瑋（行政經理）"},
+            {"field": "contact_email", "value": "chou.cw@hengqing-cpa.example.com", "quote": "chou.cw@hengqing-cpa.example.com / 02-2709-6612"},
+            {"field": "contact_phone", "value": "02-2709-6612", "quote": "chou.cw@hengqing-cpa.example.com / 02-2709-6612"},
+            {"field": "site_type", "value": "辦公室", "quote": "辦公室 60 坪，松山區"},
+            {"field": "site_address", "value": "松山區", "quote": "辦公室 60 坪，松山區"},
+            {"field": "total_ping", "value": 60, "quote": "辦公室 60 坪，松山區"},
+            {"field": "demo_ping", "value": 0, "quote": "不用拆除（毛胚交屋）"},
+            {"field": "elec_ping", "value": 60, "quote": "水電整間 60 坪、油漆整間、木作 30 坪"},
+            {"field": "paint_ping", "value": "整間（待確認實際坪數）", "approximate": true, "quote": "水電整間 60 坪、油漆整間、木作 30 坪"},
+            {"field": "wood_ping", "value": 30, "quote": "木作 30 坪（櫃子、會議室隔間）"},
+            {"field": "material_grade", "value": "標準", "quote": "標準等級即可"},
+            {"field": "with_design", "value": false, "quote": "不用設計，他們有建築師的圖"},
+            {"field": "start_date", "value": "2027-01-04", "quote": "明年 1/4 開工"},
+            {"field": "target_finish_date", "value": "農曆年前", "approximate": true, "quote": "完工：農曆年前（要再問確切日期）"},
+            {"field": "budget", "value": 1500000, "quote": "預算 150 萬未稅"}
+          ]},
+          {"file": "信件_K2.eml", "candidates": [
+            {"field": "start_date", "value": "2027-01-04", "quote": "明年 1 月 4 日開工"},
+            {"field": "target_finish_date", "value": "農曆年前", "approximate": true, "quote": "農曆年前完工"}
+          ]}
+        ]
+      },
+      {
+        "company": "北辰牙醫診所", "email": "hsu.lw@beichen-dental.example.com", "first_contact": "2026-10-12", "owner": "楊子毅",
+        "sources": [
+          {"file": "信件_L7.eml", "candidates": [
+            {"field": "client_company", "value": "北辰牙醫診所", "quote": "我們是文山區的北辰牙醫診所"},
+            {"field": "contact_name", "value": "許立文", "quote": "北辰牙醫診所 許立文"},
+            {"field": "contact_phone", "value": "02-2932-4417", "quote": "02-2932-4417"},
+            {"field": "site_type", "value": "診所", "quote": "北辰牙醫診所（設定檔選項只有住宅／辦公室／店面，需業務判斷）"},
+            {"field": "site_address", "value": "文山區", "quote": "我們是文山區的北辰牙醫診所"},
+            {"field": "total_ping", "value": 40, "approximate": true, "quote": "診間與候診區約 40 坪"},
+            {"field": "elec_ping", "value": "整間（待確認實際坪數）", "approximate": true, "quote": "水電與油漆整間"},
+            {"field": "paint_ping", "value": "整間（待確認實際坪數）", "approximate": true, "quote": "水電與油漆整間"},
+            {"field": "wood_ping", "value": 15, "approximate": true, "quote": "木作約 15 坪（櫃台與收納）"},
+            {"field": "material_grade", "value": "中", "quote": "材料中等級，需要設計"},
+            {"field": "with_design", "value": true, "quote": "材料中等級，需要設計"},
+            {"field": "target_finish_date", "value": "2027-02-28", "quote": "希望明年 2 月 28 日前完工"}
+          ]}
+        ]
+      }
+    ]
+  }
+}

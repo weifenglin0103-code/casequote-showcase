@@ -1,0 +1,98 @@
+{
+  "_說明": "範例設定：欄位待以 D08 原生設定取代。客服委外尚無正式算例，費率為暫定值，首週須以設定建立對帳測試。計價參數與公式為示範值，須以 D08 原生設定取代。合約總價＝月費×合約月數＋前置費，前置費只算一次。",
+  "code": "call_center",
+  "name": "客服委外",
+  "followup_workdays": 3,
+  "quote_valid_days": 30,
+  "quote_remind_days": 5,
+  "pricing": {
+    "mgmt_fee_rate": "0.10",
+    "target_margin": "0.25",
+    "min_margin": "0.15"
+  },
+  "fields": [
+    {
+      "code": "calls_per_hour",
+      "label": "每小時進線量",
+      "type": "number",
+      "required": true
+    },
+    {
+      "code": "service_hours",
+      "label": "服務時段",
+      "type": "text",
+      "required": true
+    },
+    {
+      "code": "include_outbound",
+      "label": "含外撥",
+      "type": "bool",
+      "required": true
+    },
+    {
+      "code": "contract_months",
+      "label": "合約月數",
+      "type": "number",
+      "required": true
+    },
+    {
+      "code": "report_required",
+      "label": "需要報表",
+      "type": "bool",
+      "required": false
+    }
+  ],
+  "params": {
+    "calls_per_seat_hour": "12",
+    "seat_monthly": "42000",
+    "outbound_rate": "0.15",
+    "setup_per_seat": "8000",
+    "report_monthly": "3000"
+  },
+  "derived": [
+    {
+      "code": "seats",
+      "label": "座席數",
+      "formula": "ceil(calls_per_hour / calls_per_seat_hour)"
+    },
+    {
+      "code": "monthly_fee",
+      "label": "月費",
+      "formula": "seats * seat_monthly * if(include_outbound, 1 + outbound_rate, 1) + if(coalesce(report_required, False), report_monthly, 0)"
+    }
+  ],
+  "pricing_items": [
+    {
+      "code": "service",
+      "label": "客服服務（月費×合約月數）",
+      "formula": "monthly_fee * contract_months"
+    },
+    {
+      "code": "setup",
+      "label": "前置建置費",
+      "formula": "seats * setup_per_seat"
+    }
+  ],
+  "regression": [
+    {
+      "name": "示範：每小時 100 通、不含外撥、6 個月、需報表",
+      "inputs": {
+        "calls_per_hour": 100,
+        "include_outbound": false,
+        "contract_months": 6,
+        "report_required": true
+      },
+      "expected": {
+        "items": {
+          "service": 2286000,
+          "setup": 72000
+        },
+        "cost": 2358000,
+        "mgmt_fee": 235800,
+        "suggested_ex_tax": 3458400,
+        "floor_ex_tax": 3051529,
+        "total_incl_tax": 3631320
+      }
+    }
+  ]
+}

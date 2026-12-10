@@ -1,0 +1,83 @@
+"""寄送流程：報價單與補件信。寄送成功才推進狀態。"""
+from __future__ import annotations
+
+from datetime import date
+
+from .cases import CaseError, get_case, get_tenant, log_event, record_followup, render_followup_letter
+from .config import Config
+from .documents import build_quote_docx, customer_quote_data
+from .mailer import Attachment, MailSettings, mark_outbox_result, send_mail
+from .quotes import get_quote, sendable_problems
+
+
+def _owner_email(conn, tenant_id: int, owner: str | None) -> list[str]:
+    if not owner:
+        return []
+    row = conn.execute("SELECT email FROM staff WHERE tenant_id=? AND name=? AND active=1",
+                       (tenant_id, owner)).fetchone()
+    return [row["email"]] if row and row["email"] else []
+
+
+def _mark_quote_sent(conn, tenant_id: int, quote, sent_on: date, actor: str) -> None:
+    conn.execute("UPDATE quotes SET status='已寄出', sent_on=? WHERE id=?", (sent_on.isoformat(), quote["id"]))
+    log_event(conn, tenant_id, quote["case_id"], "報價已寄出", actor, version=quote["version"], sent_on=sent_on)
+    conn.commit()
+
+
+def send_quote(conn, cfg: Config, settings: MailSettings, tenant_id: int, quote_id: int, sent_on: date,
+               actor: str) -> dict:
+    q = get_quote(conn, tenant_id, quote_id)
+    case = get_case(conn, tenant_id, q["case_id"])
+    tenant = get_tenant(conn, tenant_id)
+    data = customer_quote_data(conn, cfg, tenant_id, quote_id)
+    att = Attachment(f"{data['quote_no']}.docx", build_quote_docx(data))
+
+    def precheck():
+        problems = sendable_problems(conn, tenant_id, quote_id)
+        # 附件內容必須與寄送當下的已核准版本一致
+        if customer_quote_data(conn, cfg, tenant_id, quote_id) != data:
+            problems.append("報價內容在產生附件後有異動")
+        return problems
+
+    body = (f"{case['company_name']} 您好：\n\n附件為本次報價單（{data['quote_no']}），"
+            f"含稅總價 {data['total_incl_tax']:,} 元，報價有效至 {data['valid_until']}。\n"
+            f"如有任何問題歡迎直接回覆本信。\n\n{tenant['name']} 業務團隊")
+    r = send_mail(conn, settings, tenant_id=tenant_id, case_id=case["id"], send_type="報價",
+                  doc_version=f"v{q['version']}", to=[case["contact_email"] or ""],
+                  cc=_owner_email(conn, tenant_id, case["owner"]), subject=f"[{data['quote_no']}] 報價單",
+                  body=body, actor=actor, attachment=att, precheck=precheck)
+    if r["status"] == "已寄出":
+        _mark_quote_sent(conn, tenant_id, q, sent_on, actor)
+    return r
+
+
+def send_followup(conn, cfg: Config, settings: MailSettings, tenant_id: int, case_id: int, sent_on: date,
+                  actor: str) -> dict:
+    letter = render_followup_letter(conn, cfg, tenant_id, case_id)
+    if letter["phone_todo"]:
+        raise CaseError("沒有登記信箱，不可寄信，請改走電話待辦")
+    if not letter["items"] and not letter["confirms"]:
+        raise CaseError("沒有待補或待客戶確認的資料，不需寄補件信")
+    case = get_case(conn, tenant_id, case_id)
+    r = send_mail(conn, settings, tenant_id=tenant_id, case_id=case_id, send_type="補件",
+                  doc_version=sent_on.isoformat(), to=[letter["to"]],
+                  cc=_owner_email(conn, tenant_id, case["owner"]), subject=letter["subject"],
+                  body=letter["body"], actor=actor)
+    if r["status"] == "已寄出":
+        r["due_on"] = record_followup(conn, cfg, tenant_id, case_id, sent_on, actor)
+    return r
+
+
+def resolve_uncertain(conn, cfg: Config, tenant_id: int, outbox_id: int, delivered: bool, sent_on: date,
+                      actor: str, note: str) -> None:
+    row = conn.execute("SELECT * FROM outbox WHERE id=? AND tenant_id=?", (outbox_id, tenant_id)).fetchone()
+    mark_outbox_result(conn, tenant_id, outbox_id, delivered, actor, note)
+    if not delivered or row is None:
+        return
+    if row["send_type"] == "報價":
+        q = conn.execute("SELECT * FROM quotes WHERE case_id=? AND version=?",
+                         (row["case_id"], int(row["doc_version"].lstrip("v")))).fetchone()
+        if q is not None:
+            _mark_quote_sent(conn, tenant_id, q, sent_on, actor)
+    elif row["send_type"] == "補件":
+        record_followup(conn, cfg, tenant_id, row["case_id"], date.fromisoformat(row["doc_version"]), actor)

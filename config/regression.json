@@ -1,0 +1,27 @@
+{
+  "_說明": "設定生效前的已知算例回歸，條件與金額照抄《試算說明 v1.0》§6 算例 A、§7 算例 B。產業名稱要和產業設定檔「說明」分頁的「產業設定｜○○」一致。客服委外沒有官方算例。",
+  "industries": {
+    "活動製作": [
+      {
+        "name": "試算說明 §6 算例 A",
+        "inputs": {"guests": 180, "outdoor": 0, "need_stage": 0, "need_sound": 1, "need_light": 1,
+                   "extra_halfdays": 0, "exec_days": 1},
+        "expected": {"items": {"survey": 8000, "staff_cost": 12000, "stage": 0, "sound": 15000, "light": 10000,
+                               "planning": 5550},
+                     "cost": 50550, "mgmt_fee": 6066, "suggested_ex_tax": 80880, "floor_ex_tax": 69044,
+                     "total_incl_tax": 84924}
+      }
+    ],
+    "裝潢": [
+      {
+        "name": "試算說明 §7 算例 B",
+        "inputs": {"site_type": "辦公室", "total_ping": 12, "demo_ping": 0, "elec_ping": 12, "wood_ping": 6,
+                   "paint_ping": 12, "material_grade": "中", "with_design": 1, "start_date": "2026-11-02",
+                   "target_finish_date": "2026-12-01"},
+        "expected": {"items": {"design": 36000, "demo": 0, "elec": 71760, "wood": 71760, "paint": 26910},
+                     "cost": 206430, "mgmt_fee": 20643, "suggested_ex_tax": 302764, "floor_ex_tax": 267145,
+                     "total_incl_tax": 317902}
+      }
+    ]
+  }
+}

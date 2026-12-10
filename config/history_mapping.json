@@ -1,0 +1,23 @@
+{
+  "_說明": "歷史追蹤表欄位對照：左邊是系統欄位，右邊是題目「案件追蹤表_0915-1013.xlsx」的欄名。追蹤表沒有報價日與含稅金額，報價日以寄送日代入。",
+  "sheet": "案件追蹤",
+  "columns": {
+    "tenant": "試用客戶",
+    "case_no": "案件編號",
+    "status": "狀態",
+    "margin": "毛利率",
+    "company": "客戶名稱",
+    "contact_email": "窗口信箱",
+    "owner": "負責業務",
+    "stage": "階段",
+    "first_contact_on": "建立日",
+    "quote_no": "報價單號",
+    "quote_date": null,
+    "sent_on": "報價寄出日",
+    "approval": "核准狀態",
+    "price_ex_tax": "報價金額（未稅）",
+    "price_incl_tax": null,
+    "followup_sent_on": "追問寄出日",
+    "replied_on": "追問回覆日"
+  }
+}
