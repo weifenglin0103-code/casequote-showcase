@@ -5,7 +5,7 @@ Streamlit Community Cloud 的 SQLite 在 App 重啟後會清空，所以帳號�
 
 設定（Streamlit Secrets 或環境變數，兩個都有才啟用；沒設定時一切照舊只用 SQLite）：
   SUPABASE_URL = "https://<project>.supabase.co"
-  SUPABASE_SERVICE_ROLE_KEY = "<service_role key>"   # 只放 Secrets，不要進 repo
+  SUPABASE_SERVICE_ROLE_KEY = "<secret key（sb_secret_…）或舊版 service_role key>"   # 只放 Secrets，不要進 repo
 
 資料表請在 Supabase SQL Editor 執行 docs/supabase_credentials.sql 建立（已開 RLS、不建 policy，只有 service role 能讀寫）。
 只傳雜湊與狀態，不傳明碼。
@@ -28,7 +28,9 @@ class SupabaseStore:
         import requests  # streamlit 的相依套件已包含 requests
         self.base = url.rstrip("/") + f"/rest/v1/{TABLE}"
         self.s = session or requests.Session()
-        self.s.headers.update({"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+        self.s.headers.update({"apikey": key, "Content-Type": "application/json"})
+        if key.startswith("eyJ"):   # 舊版 JWT 格式的 service_role 金鑰需要 Bearer；新版 sb_secret_ 金鑰只放 apikey
+            self.s.headers["Authorization"] = f"Bearer {key}"
 
     def fetch_all(self) -> list[dict]:
         r = self.s.get(self.base, params={"select": "*"}, timeout=10)
