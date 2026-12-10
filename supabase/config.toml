@@ -1,0 +1,6 @@
+# Supabase CLI／GitHub 整合設定（專案：企業解題03）。
+# 只有 migrations 會部署到資料庫；資料表說明見 docs/supabase_credentials.sql 與 casemgr/cred_store.py。
+project_id = "casequote-showcase"
+
+[db]
+major_version = 17
