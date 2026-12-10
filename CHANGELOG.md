@@ -5,6 +5,8 @@
 
 ## 2026-12-10
 
+- **17:02** — **Supabase：帳號憑證表加上明確的拒絕前端存取 policy** — Claude (`0ce43c2`)
+  - 異動檔案：`supabase/migrations/20261210100000_casemgr_credentials_deny_policy.sql`
 - **17:00** — **資料庫快照備份到 Supabase Storage，雲端重啟自動還原** — Claude (`529401c`)
   - 異動檔案：`README.md`, `app.py`, `casemgr/db_sync.py`, `casemgr/runtime.py`, `supabase/migrations/20261210090000_casemgr_backups.sql`, `tests/test_db_sync.py`
 - **16:55** — **README：說明 Supabase GitHub 整合與 migrations** — Claude (`39e7110`)
