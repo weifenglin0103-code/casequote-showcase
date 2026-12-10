@@ -138,8 +138,10 @@ def admin_gate(conn, admin_hash: Optional[str], *, session_key: str = "admin") -
     if st.session_state.get(session_key):
         return True
     if not admin_hash:
-        st.info("尚未設定管理者密碼（CASEMGR_ADMIN_PASSWORD_HASH）。"
-                "請在主機上用指令操作，例如 python scripts/accounts.py list。")
+        st.info("尚未設定管理者密碼（CASEMGR_ADMIN_PASSWORD_HASH）。\n\n"
+                "雲端（Streamlit Community Cloud）：用瀏覽器開啟 repo 內的 scripts/secrets_generator.html 產生雜湊，"
+                "貼到 App 的 Settings → Secrets。本機：執行 python scripts/accounts.py hash，"
+                "把結果寫進 .streamlit/secrets.toml。")
         return False
     with st.form(f"admin_login_{session_key}", border=False):
         password = st.text_input("管理者密碼", type="password")
