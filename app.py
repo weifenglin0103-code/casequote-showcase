@@ -3,7 +3,7 @@
 import streamlit as st
 
 from casemgr.login_page import render_admin
-from casemgr.runtime import get_conn, secret
+from casemgr.runtime import get_conn, secret, sync_db
 from casemgr.ui import apply_styles
 
 
@@ -20,4 +20,7 @@ page = st.navigation(
     ],
     position="hidden",
 )
-page.run()
+try:
+    page.run()
+finally:
+    sync_db()     # 有異動就把資料庫快照備份到 Supabase Storage（未設定時不做事）

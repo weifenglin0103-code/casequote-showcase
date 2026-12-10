@@ -195,6 +195,8 @@ python scripts/accounts.py hash              # 產生雜湊，設為環境變數
 2. 員工在登入頁按「首次登入／重設密碼：使用邀請碼」，輸入公司信箱、邀請碼與新密碼，自行設定密碼並直接登入；忘記密碼時重新發碼即可。
 3. 之後以公司信箱（或帳號名稱）加密碼登入。邀請碼輸錯同樣適用連續失敗鎖定。
 
+**資料庫備份到 Supabase Storage（雲端重啟不遺失案件）**：設定 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY` 後，App 每次操作完若資料有異動（間隔至少 20 秒）就把整個 SQLite 快照上傳到私有 bucket `casemgr-backups` 的 `latest.db`，並保留當天的 `daily/YYYY-MM-DD.db`；App 重啟後本機沒有資料庫時自動從 `latest.db` 還原（`casemgr/db_sync.py`）。要回復到某一天，到 Supabase Storage 把該天的檔案下載後改名上傳為 `latest.db`，再重啟 App。多人同時大量操作時，最後一次上傳的快照為準。
+
 **Supabase GitHub 整合**：本 repo 已連到 Supabase 專案，`supabase/migrations/` 內的 SQL 會在推送到 `main` 時自動套用到正式資料庫；要改資料表請新增 migration 檔，不要直接改已套用的檔案。
 
 **帳號存到 Supabase（雲端重啟不遺失）**：Streamlit Community Cloud 的 SQLite 重啟後會清空。在 Supabase SQL Editor 執行 `docs/supabase_credentials.sql` 建表，並在 Secrets 加入 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY`（service role 金鑰只放 Secrets），帳號名稱、密碼雜湊、帳號狀態與邀請碼雜湊就會同步到 Supabase，App 啟動時自動還原。沒設定時只用 SQLite。案件資料仍只存在 SQLite。

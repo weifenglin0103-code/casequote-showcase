@@ -6,7 +6,7 @@ from pathlib import Path
 import streamlit as st
 from typing import Optional
 
-from casemgr import cred_store
+from casemgr import cred_store, db_sync
 
 from casemgr.auth import apply_account_hashes, registration_enabled
 from casemgr.cases import seed_tenants
@@ -36,7 +36,16 @@ def registration_open() -> bool:
 
 @st.cache_resource
 def get_conn():
-    conn = connect(os.environ.get("CASEMGR_DB", "data/casemgr.db"))
+    path = os.environ.get("CASEMGR_DB", "data/casemgr.db")
+    syncer = db_syncer()
+    restored = False
+    if syncer.store is not None:
+        try:
+            restored = db_sync.restore_if_missing(path, syncer.store)   # 雲端重啟後先從 Supabase Storage 還原
+        except Exception as e:  # noqa: BLE001
+            print(f"無法從 Supabase 還原資料庫：{type(e).__name__}: {e}")
+    syncer.initial_upload = syncer.store is not None and not restored and not Path(path).exists()
+    conn = connect(path)
     seed_tenants(conn, app_config())
     accounts = secret("accounts")
     if accounts:
@@ -48,6 +57,28 @@ def get_conn():
         except Exception as e:  # noqa: BLE001
             print(f"無法從 Supabase 還原帳號：{type(e).__name__}")
     return conn
+
+
+@st.cache_resource
+def db_syncer():
+    """整個資料庫備份到 Supabase Storage；未設定時 store 為 None。"""
+    return db_sync.Syncer(db_sync.from_secrets(secret))
+
+
+def sync_db() -> None:
+    """每次畫面執行完呼叫：有異動就上傳快照（失敗只記錄，不影響使用）。"""
+    syncer = db_syncer()
+    if syncer.store is None:
+        return
+    try:
+        conn = get_conn()
+        force = getattr(syncer, "initial_upload", False)
+        if force:
+            syncer.synced_changes = syncer.synced_changes if syncer.synced_changes is not None else conn.total_changes
+        if syncer.maybe_upload(conn, force=force):
+            syncer.initial_upload = False
+    except Exception as e:  # noqa: BLE001
+        print(f"資料庫備份到 Supabase 失敗：{type(e).__name__}: {e}")
 
 
 @st.cache_resource
