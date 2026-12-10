@@ -1,0 +1,87 @@
+"""邀請碼開通、信箱登入、權限與 Supabase 同步。"""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+FIX = __import__("pathlib").Path(__file__).resolve().parent / "fixtures" / "config"
+from casemgr import auth as A
+from casemgr import cases as C
+from casemgr import cred_store as S
+from casemgr import invites as I
+from casemgr.config import load_config
+from casemgr.db import connect
+
+CFG = load_config(FIX)
+ADMIN = {"admin": True, "name": "系統管理者"}
+
+
+@pytest.fixture
+def conn():
+    c = connect(":memory:")
+    C.seed_tenants(c, CFG)
+    return c
+
+
+def staff(conn, name):
+    return conn.execute("SELECT * FROM staff WHERE name=?", (name,)).fetchone()
+
+
+def test_invite_then_login_with_email(conn):
+    s = staff(conn, "業務A")
+    code, _ = I.issue_invite(conn, s["id"], ADMIN)
+    user = I.redeem_invite(conn, s["email"].upper(), code.lower().replace("-", ""), "my-new-pass-1")
+    assert user["name"] == "業務A"
+    assert A.authenticate(conn, I.login_name(conn, s["email"]), "my-new-pass-1")["name"] == "業務A"
+    with pytest.raises(C.CaseError):                    # 用過即失效
+        I.redeem_invite(conn, s["email"], code, "another-pass-2")
+
+
+def test_wrong_or_expired_code_same_message_and_lockout(conn):
+    s = staff(conn, "業務A")
+    code, _ = I.issue_invite(conn, s["id"], ADMIN)
+    with pytest.raises(C.CaseError, match="邀請碼不正確"):
+        I.redeem_invite(conn, "nobody@x.example", code, "my-new-pass-1")
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(timespec="seconds")
+    conn.execute("UPDATE staff SET invite_expires_at=? WHERE id=?", (past, s["id"]))
+    with pytest.raises(C.CaseError, match="邀請碼不正確"):
+        I.redeem_invite(conn, s["email"], code, "my-new-pass-1")
+    for _ in range(A.MAX_FAILS):
+        with pytest.raises(C.CaseError):
+            I.redeem_invite(conn, s["email"], "AAAA-BBBB-CCCC", "my-new-pass-1")
+    with pytest.raises(C.CaseError, match="連續輸錯"):
+        I.redeem_invite(conn, s["email"], "AAAA-BBBB-CCCC", "my-new-pass-1")
+
+
+def test_manager_only_own_company(conn):
+    mgr = staff(conn, "主管A")
+    me = {"role": "業務主管", "tenant_id": mgr["tenant_id"], "name": "主管A"}
+    I.issue_invite(conn, staff(conn, "業務A")["id"], me)
+    with pytest.raises(C.CaseError, match="自己公司"):
+        I.issue_invite(conn, staff(conn, "業務B")["id"], me)
+    with pytest.raises(C.CaseError):
+        I.issue_invite(conn, staff(conn, "業務A")["id"], {"role": "業務", "tenant_id": mgr["tenant_id"]})
+
+
+class FakeStore:
+    def __init__(self):
+        self.rows = {}
+
+    def fetch_all(self):
+        return list(self.rows.values())
+
+    def upsert(self, rows):
+        for r in rows:
+            self.rows[r["staff_key"]] = r
+
+
+def test_supabase_push_and_restore_after_reset(conn):
+    store = FakeStore()
+    s = staff(conn, "業務A")
+    code, _ = I.issue_invite(conn, s["id"], ADMIN)
+    I.redeem_invite(conn, s["email"], code, "my-new-pass-1")
+    S.push(conn, store, s["id"])
+    assert "password_hash" in next(iter(store.rows.values())) and "my-new-pass-1" not in str(store.rows)
+    fresh = connect(":memory:")                       # 模擬雲端重啟：SQLite 清空
+    C.seed_tenants(fresh, CFG)
+    assert S.pull(fresh, store) == 1
+    assert A.authenticate(fresh, I.login_name(fresh, s["email"]), "my-new-pass-1")["name"] == "業務A"

@@ -189,6 +189,14 @@ python scripts/accounts.py hash              # 產生雜湊，設為環境變數
 
 沒設定 `CASEMGR_ADMIN_PASSWORD_HASH` 時，開通帳號與備份只能在主機上用指令做。忘記密碼：停用原帳號後重新註冊。
 
+**邀請碼開通（與 Apps Script 版相同）**
+
+1. 管理者在 `/admin` 的「邀請碼」分頁，或業務主管在工作台的「員工帳號與邀請碼」（只能替自己公司），替名單上的人員產生邀請碼。邀請碼只顯示一次、7 天內有效、用過即失效，資料庫只存雜湊。
+2. 員工在登入頁按「首次登入／重設密碼：使用邀請碼」，輸入公司信箱、邀請碼與新密碼，自行設定密碼並直接登入；忘記密碼時重新發碼即可。
+3. 之後以公司信箱（或帳號名稱）加密碼登入。邀請碼輸錯同樣適用連續失敗鎖定。
+
+**帳號存到 Supabase（雲端重啟不遺失）**：Streamlit Community Cloud 的 SQLite 重啟後會清空。在 Supabase SQL Editor 執行 `docs/supabase_credentials.sql` 建表，並在 Secrets 加入 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY`（service role 金鑰只放 Secrets），帳號名稱、密碼雜湊、帳號狀態與邀請碼雜湊就會同步到 Supabase，App 啟動時自動還原。沒設定時只用 SQLite。案件資料仍只存在 SQLite。
+
 **安全規則**
 
 - 密碼以 PBKDF2-SHA256 加鹽雜湊保存，不存明碼；異動紀錄不含密碼。
