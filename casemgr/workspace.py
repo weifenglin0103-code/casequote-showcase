@@ -9,7 +9,7 @@ import streamlit as st
 
 from casemgr import auth as A
 from casemgr import cases as C
-from casemgr import login_page
+from casemgr import dashboard_pages, login_page
 from casemgr.config import CONFIG_DIR, load_config, pending_items
 from casemgr.pricing import PricingError, budget_position, calculate_quote, required_approvals
 from casemgr.backup import make_backup
@@ -54,6 +54,7 @@ n_mine = len(pending_for(conn, TID, me["name"]))
 PENDING = pending_items(CFG)
 
 WORKSPACE = {
+    "我的工作": dashboard_pages.PAGES,
     "案件與報價": {
         "案件總覽": ("dashboard", "掌握案件進度、待補資料與需要人工核對的案件。"),
         "新增來源": ("add_notes", "登錄新詢價，或將來信、逐字稿與業務筆記歸入既有案件。"),
@@ -78,7 +79,7 @@ def open_page(name):
     st.session_state["workspace_page"] = name
 
 
-page = st.session_state.get("workspace_page", "案件總覽")
+page = st.session_state.get("workspace_page", "工作台")
 with st.sidebar:
     st.title("千早數位")
     st.caption("案件與報價管理")
@@ -118,6 +119,11 @@ def case_picker(key):
     return st.selectbox("案件", rows, key=key,
                         format_func=lambda r: safe_text(f"{r['case_no']}　{r['company_name']}　{r['stage']}"))
 
+
+# ---------- 工作台、看板、客戶主檔、行事曆與甘特圖 ----------
+if page in dashboard_pages.PAGES:
+    dashboard_pages.render(page, conn, CFG, TID, me, today)
+    st.stop()
 
 # ---------- 案件總覽 ----------
 if page == "案件總覽":
