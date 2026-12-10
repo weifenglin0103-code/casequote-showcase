@@ -6,8 +6,9 @@ from typing import Optional
 import streamlit as st
 
 from . import auth as A
+from . import invites as I
 from .cases import CaseError
-from .runtime import registration_open
+from .runtime import registration_open, save_staff
 
 _VIEW = "auth_view"
 _FLASH = "auth_flash"
@@ -65,6 +66,8 @@ def render(conn, tenants: list[dict]) -> None:
             with st.container(key="auth_panel"):
                 if view == "register":
                     _register(conn, tenants, registration_open())
+                elif view == "invite":
+                    _invite(conn, tenants)
                 else:
                     _login(conn, tenants, registration_open())
 
@@ -76,14 +79,15 @@ def _home(register_open: bool) -> None:
 
 def _login(conn, tenants: list[dict], register_open: bool) -> None:
     st.header("登入")
-    st.caption("請輸入公司開通的帳號與密碼。連續輸錯多次會暫時鎖定，請稍候再試。")
+    st.caption("請輸入公司信箱與密碼。首次使用或忘記密碼，請向管理者或業務主管索取邀請碼，"
+               "再用下方「使用邀請碼」自行設定密碼。連續輸錯多次會暫時鎖定。")
     with st.form("login", border=False):
-        username = st.text_input("帳號")
+        username = st.text_input("公司信箱或帳號")
         password = st.text_input("密碼", type="password")
         submitted = st.form_submit_button("登入", type="primary", use_container_width=True)
     if submitted:
         try:
-            user = A.authenticate(conn, username, password)
+            user = A.authenticate(conn, I.login_name(conn, username), password)
             if user["tenant_id"] not in {t["id"] for t in tenants}:
                 raise CaseError("此帳號所屬的公司已不在試用名單，請洽系統管理者。")
             st.session_state["user"] = user
@@ -91,9 +95,36 @@ def _login(conn, tenants: list[dict], register_open: bool) -> None:
             st.rerun()
         except CaseError as e:
             st.error(str(e))
+    st.button("首次登入／重設密碼：使用邀請碼", width="stretch", on_click=_go, args=("invite",))
     if register_open:
-        st.button("首次使用：申請員工帳號", width="stretch", on_click=_go, args=("register",))
-    st.caption("忘記密碼？請聯絡千早數位管理者，協助你重新申請帳號。")
+        st.button("申請員工帳號", width="stretch", on_click=_go, args=("register",))
+
+
+def _invite(conn, tenants: list[dict]) -> None:
+    st.header("首次登入／重設密碼")
+    st.caption("輸入公司信箱與管理者或業務主管提供的邀請碼，設定你自己的密碼（至少 8 個字元）。邀請碼用過即失效。")
+    with st.form("invite", border=False):
+        email = st.text_input("公司信箱")
+        code = st.text_input("邀請碼", placeholder="XXXX-XXXX-XXXX")
+        pw1 = st.text_input("新密碼", type="password")
+        pw2 = st.text_input("再輸入一次新密碼", type="password")
+        submitted = st.form_submit_button("設定密碼並登入", type="primary", use_container_width=True)
+    if submitted:
+        try:
+            if pw1 != pw2:
+                raise CaseError("兩次輸入的密碼不一致")
+            user = I.redeem_invite(conn, email, code, pw1)
+            if user["tenant_id"] not in {t["id"] for t in tenants}:
+                raise CaseError("此帳號所屬的公司已不在試用名單，請洽系統管理者。")
+            warn = save_staff(conn, user["id"])
+            if warn:
+                st.session_state[_FLASH] = warn
+            st.session_state["user"] = user
+            st.session_state.pop("admin", None)
+            st.rerun()
+        except CaseError as e:
+            st.error(str(e))
+    st.button("返回登入", on_click=_go, args=("login",))
 
 
 def _register(conn, tenants: list[dict], register_open: bool) -> None:
@@ -180,7 +211,10 @@ def render_admin(conn, admin_hash: Optional[str]) -> None:
 def _account_list(conn) -> None:
     pending = A.list_accounts(conn, A.PENDING)
     active = A.list_accounts(conn, A.ACTIVE)
-    requests, accounts, companies = st.tabs([f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理"])
+    invites, requests, accounts, companies = st.tabs(["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理"])
+    with invites:
+        from .invite_ui import invite_panel
+        invite_panel(conn, {"admin": True, "name": A.ADMIN_NAME}, key="admin_inv")
     with requests:
         if pending:
             st.info("開通前請向員工本人確認申請。開通後即取得名單上的職務權限。")

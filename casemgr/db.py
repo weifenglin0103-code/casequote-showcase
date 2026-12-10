@@ -170,7 +170,7 @@ MIGRATIONS = {
     "quotes": {"quote_no": "TEXT", "included": "TEXT", "excluded": "TEXT", "sent_on": "TEXT"},
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
-              "account_requested_at": "TEXT"},
+              "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
     "sources": {"suspicious": "INTEGER NOT NULL DEFAULT 0", "suspicious_reason": "TEXT",
                 "sender": "TEXT"},   # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
 }

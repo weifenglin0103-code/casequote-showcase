@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 
 import streamlit as st
+from typing import Optional
+
+from casemgr import cred_store
 
 from casemgr.auth import apply_account_hashes, registration_enabled
 from casemgr.cases import seed_tenants
@@ -38,4 +41,25 @@ def get_conn():
     accounts = secret("accounts")
     if accounts:
         apply_account_hashes(conn, accounts)
+    store = credential_store()
+    if store is not None:
+        try:
+            cred_store.pull(conn, store)        # 雲端重啟後，從 Supabase 還原帳號與邀請碼
+        except Exception as e:  # noqa: BLE001
+            print(f"無法從 Supabase 還原帳號：{type(e).__name__}")
     return conn
+
+
+@st.cache_resource
+def credential_store():
+    """Supabase 憑證儲存；未設定 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY 時為 None（只用 SQLite）。"""
+    return cred_store.from_secrets(secret)
+
+
+def save_staff(conn, staff_id: int) -> Optional[str]:
+    """帳號欄位變動後同步到 Supabase；失敗回傳提示文字（資料已存在本機 SQLite）。"""
+    try:
+        cred_store.push(conn, credential_store(), staff_id)
+        return None
+    except Exception as e:  # noqa: BLE001
+        return f"已更新，但同步到 Supabase 失敗（{type(e).__name__}），App 重啟後可能需要重新設定。"

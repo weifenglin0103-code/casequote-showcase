@@ -92,6 +92,10 @@ def _workbench(conn, cfg, tid, me, today):
     with c2:
         st.subheader("近 6 個月成交金額")
         _won_trend(conn, tid, today)
+    if role == D.ROLE_MANAGER:
+        with st.expander("員工帳號與邀請碼"):
+            from .invite_ui import invite_panel
+            invite_panel(conn, {"role": role, "tenant_id": me["tenant_id"], "name": name}, tid, key="mgr_inv")
     with st.expander("每日到期提醒"):
         items = due_items(conn, cfg, tid, today)
         st.caption("每天由排程（npm run reminders）寄給負責業務，並寄彙總給業務主管；週末與假日不寄，"
