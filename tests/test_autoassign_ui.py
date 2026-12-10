@@ -56,7 +56,9 @@ def app(tmp_path, monkeypatch):
 
 
 def _login(at):
-    next(b for b in at.button if b.label == "員工登入").click().run()
+    entry = next((b for b in at.button if b.label == "員工登入"), None)   # 舊版入口頁；新版直接顯示登入表單
+    if entry is not None:
+        entry.click().run()
     next(x for x in at.text_input if x.label == "帳號").input("sales.a")
     next(x for x in at.text_input if x.label == "密碼").input(PW)
     next(b for b in at.button if b.label == "登入").click().run()

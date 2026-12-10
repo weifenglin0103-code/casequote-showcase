@@ -5,6 +5,8 @@
     "postinstall": "uv run --no-project --python 3.12 --with-requirements requirements-dev.txt python --version",
     "dev": "uv run --no-project --python 3.12 --with-requirements requirements.txt streamlit run app.py --server.address 127.0.0.1 --server.headless true",
     "test": "uv run --no-project --python 3.12 --with-requirements requirements-dev.txt python -m pytest -q",
-    "sheets:sync": "uv run --no-project --python 3.12 --with-requirements requirements.txt python scripts/sync_weekly_report.py"
+    "sheets:sync": "uv run --no-project --python 3.12 --with-requirements requirements.txt python scripts/sync_weekly_report.py",
+    "accounts:demo": "uv run --no-project --python 3.12 --with-requirements requirements.txt python scripts/demo_accounts.py",
+    "reminders": "uv run --no-project --python 3.12 --with-requirements requirements.txt python scripts/daily_reminders.py"
   }
 }

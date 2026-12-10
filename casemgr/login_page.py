@@ -15,46 +15,25 @@ _ADMIN_SESSION = "admin_portal_authenticated"
 
 _ENTRY_STYLE = """
 <style>
-.st-key-auth_entry {
-    max-width: 64rem;
-    margin-inline: auto;
+/* 登入卡片：左側深色品牌區＋右側表單（與 Apps Script 版一致），窄螢幕改為上下排列 */
+.st-key-auth_entry { max-width: 56rem; margin: clamp(1rem, 6vh, 4rem) auto 0; }
+.st-key-auth_card [data-testid="stHorizontalBlock"] {
+    gap: 0; border-radius: 1rem; overflow: hidden; background: #fff;
+    border: 1px solid #dce5ec; box-shadow: 0 12px 32px rgba(23, 43, 61, .10);
 }
+.st-key-auth_card [data-testid="stColumn"] { align-self: stretch; }
 .st-key-auth_entry .st-key-auth_hero {
-    padding: clamp(1.65rem, 5vw, 3.6rem);
-    border: 1px solid #224958;
-    border-radius: 1.5rem;
-    background:
-        radial-gradient(ellipse at top right, #205054 0%, transparent 58%),
-        linear-gradient(140deg, #101e32, #142e43);
+    height: 100%; min-height: 22rem; justify-content: center;
+    padding: clamp(1.5rem, 4vw, 2.75rem); background: #172036;
 }
-.st-key-auth_hero h1, .st-key-auth_hero strong { color: #f8fafc; }
-.st-key-auth_hero h1 { font-size: clamp(2rem, 5vw, 3.5rem); }
-.st-key-auth_hero p { color: #c5dcdf; }
-.st-key-auth_entry .st-key-auth_employee,
-.st-key-auth_entry .st-key-auth_panel {
-    padding: clamp(1rem, 3.2vw, 1.75rem);
-    border: 1px solid #dce5ec;
-    border-radius: 1rem;
-    background: #fff;
-    box-shadow: 0 8px 24px rgba(23, 43, 61, .06);
-}
-.st-key-auth_entry .st-key-auth_employee { border-top: 3px solid #17867a; }
-.st-key-auth_entry .st-key-auth_panel {
-    width: 100%;
-    max-width: 39rem;
-    margin-inline: auto;
-}
-.st-key-auth_entry .st-key-auth_console {
-    padding-block: 0.25rem;
-}
+.st-key-auth_hero h1 { color: #f8fafc; font-size: clamp(1.8rem, 4vw, 2.5rem); padding: 0; }
+.st-key-auth_hero p, .st-key-auth_hero strong { color: #c9d3e3; }
+.st-key-auth_entry .st-key-auth_panel { padding: clamp(1.25rem, 3.5vw, 2.25rem); }
+.st-key-auth_panel h2 { font-size: 1.5rem; padding-top: 0; }
 @media (max-width: 700px) {
-    .st-key-auth_employee [data-testid="stHorizontalBlock"] {
-        flex-wrap: wrap;
-    }
-    .st-key-auth_employee [data-testid="stHorizontalBlock"] > div {
-        flex-basis: 100%;
-        min-width: 0;
-    }
+    .st-key-auth_card [data-testid="stHorizontalBlock"] { flex-wrap: wrap; }
+    .st-key-auth_card [data-testid="stColumn"] { flex-basis: 100% !important; min-width: 0; }
+    .st-key-auth_entry .st-key-auth_hero { min-height: 0; }
 }
 </style>
 """
@@ -67,42 +46,36 @@ def _go(view: str) -> None:
 
 
 def render(conn, tenants: list[dict]) -> None:
-    """企業員工登入與申請。"""
-    view = st.session_state.get(_VIEW, "home")
+    """企業員工登入與申請：一張卡片，左側品牌、右側表單。"""
+    view = st.session_state.get(_VIEW, "login")
     st.markdown(_ENTRY_STYLE, unsafe_allow_html=True)
     with st.container(key="auth_entry"):
-        if view == "home":
-            _home(registration_open())
-            return
         flash = st.session_state.pop(_FLASH, None)
         if flash:
             st.success(flash)
-        with st.container(key="auth_panel"):
-            st.caption("千早數位集團 · 業務案件管理")
-            if view == "register":
-                _register(conn, tenants, registration_open())
-            else:
-                _login(conn, tenants, registration_open())
+        with st.container(key="auth_card"):
+            hero, panel = st.columns([5, 6])
+        with hero:
+            with st.container(key="auth_hero"):
+                st.title("業務案件系統")
+                st.markdown("千早數位集團・案件管理")
+                st.markdown("管理客戶需求、報價與簽核進度。")
+        with panel:
+            with st.container(key="auth_panel"):
+                if view == "register":
+                    _register(conn, tenants, registration_open())
+                else:
+                    _login(conn, tenants, registration_open())
 
 
 def _home(register_open: bool) -> None:
-    with st.container(key="auth_hero"):
-        st.markdown("**千早數位集團**")
-        st.title("業務案件管理")
-        st.markdown("管理客戶需求、報價與簽核進度。")
-    with st.container(key="auth_employee"):
-        st.subheader("試用企業同仁")
-        st.write("登入公司工作區，處理案件與報價。")
-        if register_open:
-            login, register = st.columns(2)
-            login.button("員工登入", type="primary", width="stretch", on_click=_go, args=("login",))
-            register.button("申請員工帳號", width="stretch", on_click=_go, args=("register",))
-        else:
-            st.button("員工登入", type="primary", width="stretch", on_click=_go, args=("login",))
+    """舊版入口頁（保留給外部連結），直接導向登入。"""
+    _go("login")
 
 
 def _login(conn, tenants: list[dict], register_open: bool) -> None:
-    st.header("員工登入")
+    st.header("登入")
+    st.caption("請輸入公司開通的帳號與密碼。連續輸錯多次會暫時鎖定，請稍候再試。")
     with st.form("login", border=False):
         username = st.text_input("帳號")
         password = st.text_input("密碼", type="password")
@@ -117,20 +90,16 @@ def _login(conn, tenants: list[dict], register_open: bool) -> None:
             st.rerun()
         except CaseError as e:
             st.error(str(e))
-    st.caption("忘記密碼？請聯絡千早數位管理者，協助你重新申請帳號。")
     if register_open:
-        back, register = st.columns(2)
-        back.button("返回入口", on_click=_go, args=("home",))
-        register.button("申請員工帳號", on_click=_go, args=("register",))
-    else:
-        st.button("返回入口", on_click=_go, args=("home",))
+        st.button("首次使用：申請員工帳號", width="stretch", on_click=_go, args=("register",))
+    st.caption("忘記密碼？請聯絡千早數位管理者，協助你重新申請帳號。")
 
 
 def _register(conn, tenants: list[dict], register_open: bool) -> None:
     st.header("申請員工帳號")
     if not register_open:   # 伺服器端 A.register 也會拒絕，這裡只是不顯示表單
         st.info(A.REGISTRATION_CLOSED + "。")
-        st.button("返回入口", on_click=_go, args=("home",))
+        st.button("返回登入", on_click=_go, args=("login",))
         return
     st.caption("請填寫公司登記的姓名。千早數位管理者確認並開通後，即可使用員工帳號登入。")
     if not tenants:
@@ -161,7 +130,7 @@ def _register(conn, tenants: list[dict], register_open: bool) -> None:
                     st.rerun()
                 except CaseError as e:
                     st.error(str(e))
-    st.button("返回入口", on_click=_go, args=("home",))
+    st.button("返回登入", on_click=_go, args=("login",))
 
 
 def admin_gate(conn, admin_hash: Optional[str], *, session_key: str = "admin") -> bool:
