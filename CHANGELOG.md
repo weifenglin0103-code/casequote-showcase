@@ -5,6 +5,8 @@
 
 ## 2026-12-10
 
+- **16:42** — **登入卡片左側深色底改由欄位撐滿高度** — Claude (`8a22316`)
+  - 異動檔案：`casemgr/login_page.py`
 - **16:37** — **新增瀏覽器版 Secrets 產生器，管理者登入頁提示雲端設定方式** — Claude (`8d8295b`)
   - 異動檔案：`README.md`, `casemgr/login_page.py`, `scripts/secrets_generator.html`
 - **16:34** — **登入頁改為左右分欄卡片、示範帳號一鍵開通、每日到期提醒** — Claude (`522255c`)
