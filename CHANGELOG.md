@@ -1,0 +1,97 @@
+# 更新日誌
+
+此檔案由 GitHub Actions 根據推送至 `main` 的 Git 提交自動產生。
+每筆紀錄包含提交日期與時間（台灣時間，UTC+08:00）、提交者、提交訊息與異動檔案。
+
+## 2026-12-02
+
+- **11:38** — **合併自動歸案建議（規則版）：高信心自動歸入、中信心預選一鍵確認、解除歸案** — weifenglin (`dfc17ea`)
+  - 異動檔案：`README.md`, `casemgr/autoassign.py`, `casemgr/cases.py`, `casemgr/db.py`, `casemgr/ingest.py`, `casemgr/workspace.py`, `tests/test_autoassign.py`, `tests/test_autoassign_round2.py`, `tests/test_autoassign_round3.py`, `tests/test_autoassign_ui.py`
+- **11:35** — **自動歸案建議第三輪修正：效能殘留、大小上限、安全預設值、貼上來信與標題規則** — weifenglin (`c109e1a`)
+  - 異動檔案：`casemgr/autoassign.py`, `casemgr/ingest.py`, `casemgr/workspace.py`, `tests/test_autoassign.py`, `tests/test_autoassign_round2.py`, `tests/test_autoassign_round3.py`, `tests/test_autoassign_ui.py`
+- **11:34** — **公司管理加上修改與停用 (#14)** — weifenglin0103-code (`deb7e4f`)
+  - 異動檔案：`README.md`, `casemgr/cases.py`, `casemgr/login_page.py`, `casemgr/tenant_admin.py`, `tests/test_tenant_admin.py`
+- **11:27** — **管理後台新增「公司管理」：逐筆輸入或 Excel 匯入新增試用公司 (#13)** — weifenglin0103-code (`c204208`)
+  - 異動檔案：`README.md`, `casemgr/login_page.py`, `casemgr/tenant_admin.py`, `tests/test_tenant_admin.py`
+- **11:19** — **自動歸案建議第二輪修正：外部來信降級、文字檔只靠公司名降為中、新增解除歸案** — weifenglin (`a9e23b9`)
+  - 異動檔案：`casemgr/autoassign.py`, `casemgr/cases.py`, `casemgr/ingest.py`, `casemgr/workspace.py`, `tests/test_autoassign.py`, `tests/test_autoassign_round2.py`, `tests/test_autoassign_ui.py`
+- **10:56** — **新增規則版自動歸案建議：高信心自動歸案，中低信心附建議待確認** — weifenglin (`fea3f19`)
+  - 異動檔案：`README.md`, `casemgr/autoassign.py`, `casemgr/cases.py`, `casemgr/db.py`, `casemgr/ingest.py`, `casemgr/workspace.py`, `tests/test_autoassign.py`, `tests/test_autoassign_ui.py`
+- **10:38** — **主管週報同步可讓多家共用一份試算表 (#12)** — Linnnj1207 (`695ae7a`)
+  - 異動檔案：`README.md`, `scripts/sync_weekly_report.py`, `tests/test_sync_weekly_report.py`
+- **10:24** — **主管週報同步：一次處理三家，新增展示模式 (#11)** — Linnnj1207 (`8c57173`)
+  - 異動檔案：`.github/workflows/sync-weekly-report.yml`, `README.md`, `scripts/sync_weekly_report.py`, `tests/test_sync_weekly_report.py`
+- **09:58** — **合併 feature/auto-changelog：自動更新 CHANGELOG 與專案紀錄** — weifenglin (`4c6f7d6`)
+  - 異動檔案：`.github/workflows/update-changelog.yml`, `.olympus/decisions.md`, `.olympus/drafts/2026-12-02-組員通知與雲端檢查清單.md`, `.olympus/plans/2026-12-02-今日工作企劃書.md`, `.olympus/reports/2026-12-02-測試與變更紀錄審查.md`, `.olympus/reports/2026-12-02-資安修補紀錄.md`, `.olympus/reports/2026-12-02-資安審查報告.md`, `.olympus/reports/2026-12-02-資安補丁複驗報告.md`, `CHANGELOG.md`, `README.md`, `scripts/update_changelog.py`, `tests/test_update_changelog.py`
+- **09:58** — **合併 claude/project-thread：整間坪數待確認、週報同步錯誤提示** — weifenglin (`453e722`)
+  - 異動檔案：`casemgr/cases.py`, `replay/新案候選_1014.json`, `scripts/sync_weekly_report.py`, `tests/test_replay_1014.py`, `tests/test_sync_weekly_report.py`
+- **09:57** — **變更紀錄改顯示提交時間（台灣時間 UTC+08:00）** — weifenglin (`4bfbe2a`)
+  - 異動檔案：`scripts/update_changelog.py`, `tests/test_update_changelog.py`
+- **09:57** — **新增 OLYMPUS 專案紀錄：今日企劃書、決策、資安與測試審查、修補與複驗報告、通知稿** — weifenglin (`f9ca27d`)
+  - 異動檔案：`.olympus/decisions.md`, `.olympus/drafts/2026-12-02-組員通知與雲端檢查清單.md`, `.olympus/plans/2026-12-02-今日工作企劃書.md`, `.olympus/reports/2026-12-02-測試與變更紀錄審查.md`, `.olympus/reports/2026-12-02-資安修補紀錄.md`, `.olympus/reports/2026-12-02-資安審查報告.md`, `.olympus/reports/2026-12-02-資安補丁複驗報告.md`
+- **09:54** — **合併資安補強：註冊預設關閉、登入鎖定防濫用、超長密碼一致回應、CI 最小權限** — weifenglin (`2b1f84b`)
+  - 異動檔案：`.github/workflows/ci.yml`, `.streamlit/config.toml`, `README.md`, `casemgr/auth.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `docs/展示腳本.md`, `docs/操作指引.md`, `package.json`, `requirements-dev.txt`, `requirements.txt`, `tests/test_auth.py`
+- **09:54** — **「整間」顯示為「整間（待確認實際坪數）」，補件信不再重複加「（約）」** — Claude (`aadc820`)
+  - 異動檔案：`casemgr/cases.py`, `replay/新案候選_1014.json`, `tests/test_replay_1014.py`
+- **09:53** — **資安複審補強：超長密碼一致回應、補迴歸測試、CI 最小權限、展示腳本統一 PowerShell** — weifenglin (`a802ff0`)
+  - 異動檔案：`.github/workflows/ci.yml`, `casemgr/auth.py`, `docs/展示腳本.md`, `tests/test_auth.py`
+- **09:52** — **Added Dev Container Folder** — weifenglin0103-code (`6a4a135`)
+  - 異動檔案：`.devcontainer/devcontainer.json`
+- **09:52** — **「整間」沒寫坪數改列待確認，未提及的坪數依設定檔帶 0** — Claude (`a02dfdf`)
+  - 異動檔案：`casemgr/cases.py`, `replay/新案候選_1014.json`, `tests/test_replay_1014.py`
+- **09:43** — **週報同步失敗時顯示 Google 回傳的錯誤與檢查方向** — Claude (`e220018`)
+  - 異動檔案：`scripts/sync_weekly_report.py`, `tests/test_sync_weekly_report.py`
+- **09:40** — **資安補強：註冊預設關閉、登入鎖定防濫用、註冊訊息統一、Streamlit 設定與依賴整理** — weifenglin0103-code (`4e0f5ad`)
+  - 異動檔案：`.github/workflows/ci.yml`, `.streamlit/config.toml`, `README.md`, `casemgr/auth.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `docs/展示腳本.md`, `docs/操作指引.md`, `package.json`, `requirements-dev.txt`, `requirements.txt`, `tests/test_auth.py`
+- **09:04** — **新增自動更新 CHANGELOG 的流程** — weifenglin (`fc30117`)
+  - 異動檔案：`.github/workflows/update-changelog.yml`, `CHANGELOG.md`, `README.md`, `scripts/update_changelog.py`, `tests/test_update_changelog.py`
+## 2026-12-01
+
+- **16:54** — **管理後台改由 /admin 進入，介面程式拆成共用設定與員工工作區** — weifenglin0103-code (`e7de9f1`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `casemgr/workspace.py`, `docs/操作指引.md`
+- **16:36** — **介面改版：分區導覽側欄、頁首樣式與新的登入入口** — weifenglin0103-code (`7cc2d10`)
+  - 異動檔案：`.streamlit/config.toml`, `app.py`, `casemgr/login_page.py`, `casemgr/ui.py`, `requirements.txt`
+- **16:22** — **登入首頁分成員工與管理者入口，註冊改為輸入姓名** — weifenglin0103-code (`dcdc956`)
+  - 異動檔案：`README.md`, `casemgr/login_page.py`, `docs/展示腳本.md`, `docs/操作指引.md`
+- **16:04** — **新增 npm 啟動指令與主管週報同步到 Google Sheets** — weifenglin0103-code (`97b6810`)
+  - 異動檔案：`.github/workflows/sync-weekly-report.yml`, `README.md`, `package-lock.json`, `package.json`, `scripts/sync_weekly_report.py`, `tests/test_sync_weekly_report.py`
+- **15:59** — **新增帳號密碼登入頁與註冊，取代 PIN；併入核准改進** — weifenglin0103-code (`7a3198b`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/config.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/quotes.py`, `casemgr/xlsx_config.py`, `docs/展示腳本.md`, `docs/操作指引.md`, `docs/流程圖.md`, `docs/驗收對照.md`, `scripts/accounts.py`, `scripts/set_pin.py`, `tests/test_approval_turns.py`, `tests/test_auth.py`
+- **15:45** — **依獨立檢查修正：登入權限、dryrun 不算寄出、資料完整度、設定檔防呆、報價單展示預演** — Claude (`2391a05`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/backup.py`, `casemgr/cases.py`, `casemgr/extraction.py`, `casemgr/history.py`, `casemgr/mailer.py`, `casemgr/report.py`, `casemgr/xlsx_config.py`, `docs/展示腳本.md`, `docs/操作指引.md`, `docs/痛點分析與方案.md`, `docs/驗收對照.md`, `scripts/demo_quotes_1014.py`, `scripts/replay_1014.py`, `scripts/set_pin.py`, `tests/test_auth.py`, `tests/test_replay_1014.py`, `tests/test_review_fixes.py`, `tests/test_step2.py`
+- **15:29** — **新增現場展示腳本，驗收對照補上 10/14 交付成果** — Stella NJ Lin (`e49f761`)
+  - 異動檔案：`docs/展示腳本.md`, `docs/驗收對照.md`
+- **15:28** — **整合 step3-pin-login：訪客模式、只對輪到的人顯示核准按鈕、同時簽核保護** — weifenglin0103-code (`f613c78`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/db.py`, `casemgr/quotes.py`, `docs/操作指引.md`, `scripts/set_pin.py`, `tests/test_pin_login.py`
+- **15:25** — **新增 10/14 交付回放：12 筆新案整理、補件信、週報** — Stella NJ Lin (`081893e`)
+  - 異動檔案：`.gitignore`, `README.md`, `casemgr/cases.py`, `casemgr/workflow.py`, `replay/新案候選_1014.json`, `scripts/replay_1014.py`, `tests/test_replay_1014.py`
+- **15:17** — **Merge pull request #5 from weifenglin0103-code/fix-per-source-materials** — Linnnj1207 (`1136fd8`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/costing.py`, `casemgr/documents.py`, `casemgr/history.py`, `casemgr/ingest.py`, `casemgr/quotes.py`, `casemgr/report.py`, `casemgr/xlsx_config.py`, `config/common.json`, `config/history_mapping.json`, `config/industries/call_center.json`, `config/industries/event.json`, `config/industries/renovation.json`, `config/industries/產業設定_客服委外.xlsx`, `config/industries/產業設定_活動製作.xlsx`, `config/industries/產業設定_裝潢.xlsx`, `config/regression.json`, `config/tenants.json`, `config/試用客戶設定.xlsx`, `docs/操作指引.md`, `docs/流程圖.md`, `docs/驗收對照.md`, `scripts/seed_demo.py`, `tests/fixtures/source/案件追蹤表_0915-1013.xlsx`, `tests/fixtures/source/訪談素材_0915-1013.zip`, `tests/test_shipped_config.py`, `tests/test_source_materials.py`, `tests/test_step3.py`, `tests/test_step4.py`
+- **14:56** — **依題目素材修正條件與規則** — Stella NJ Lin (`85063a2`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/costing.py`, `casemgr/documents.py`, `casemgr/history.py`, `casemgr/ingest.py`, `casemgr/quotes.py`, `casemgr/report.py`, `casemgr/xlsx_config.py`, `config/common.json`, `config/history_mapping.json`, `config/industries/call_center.json`, `config/industries/event.json`, `config/industries/renovation.json`, `config/industries/產業設定_客服委外.xlsx`, `config/industries/產業設定_活動製作.xlsx`, `config/industries/產業設定_裝潢.xlsx`, `config/regression.json`, `config/tenants.json`, `config/試用客戶設定.xlsx`, `docs/操作指引.md`, `docs/流程圖.md`, `docs/驗收對照.md`, `scripts/seed_demo.py`, `tests/fixtures/source/案件追蹤表_0915-1013.xlsx`, `tests/fixtures/source/訪談素材_0915-1013.zip`, `tests/test_shipped_config.py`, `tests/test_source_materials.py`, `tests/test_step3.py`, `tests/test_step4.py`
+- **14:31** — **Merge pull request #4 from weifenglin0103-code/step4-history-backup-docs** — Linnnj1207 (`7eede2d`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/backup.py`, `casemgr/db.py`, `casemgr/history.py`, `casemgr/report.py`, `config/history_mapping.json`, `docs/操作指引.md`, `docs/流程圖.md`, `docs/驗收對照.md`, `scripts/backup.py`, `tests/test_step4.py`
+- **14:31** — **Merge pull request #3 from weifenglin0103-code/step3-formula-import** — Linnnj1207 (`57b9311`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/costing.py`, `casemgr/documents.py`, `casemgr/formula.py`, `casemgr/ingest.py`, `casemgr/mailer.py`, `casemgr/xlsx_config.py`, `config/common.json`, `config/industries/call_center.json`, `config/industries/event.json`, `config/industries/renovation.json`, `config/tenants.json`, `requirements.txt`, `scripts/seed_demo.py`, `tests/fixtures/README.md`, `tests/fixtures/config/common.json`, `tests/fixtures/config/industries/call_center.json`, `tests/fixtures/config/industries/event.json`, `tests/fixtures/config/industries/renovation.json`, `tests/fixtures/config/tenants.json`, `tests/test_auth.py`, `tests/test_cases.py`, `tests/test_shipped_config.py`, `tests/test_step2.py`, `tests/test_step3.py`, `tests/test_workdays.py`
+- **14:31** — **Merge pull request #1 from weifenglin0103-code/step2-approval-mail-report** — Linnnj1207 (`0def7d1`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/db.py`, `casemgr/documents.py`, `casemgr/mailer.py`, `casemgr/quotes.py`, `casemgr/report.py`, `casemgr/workflow.py`, `config/common.json`, `config/tenants.json`, `requirements.txt`, `scripts/seed_demo.py`, `scripts/set_pin.py`, `tests/test_auth.py`, `tests/test_step2.py`
+- **14:23** — **第四步驟：D07 歷史匯入與週報回放、備份還原、流程圖與操作指引** — Stella NJ Lin (`8f4c97a`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/backup.py`, `casemgr/db.py`, `casemgr/history.py`, `casemgr/report.py`, `config/history_mapping.json`, `docs/操作指引.md`, `docs/流程圖.md`, `docs/驗收對照.md`, `scripts/backup.py`, `tests/test_step4.py`
+- **14:18** — **Merge branch 'step2-approval-mail-report' into step3-formula-import** — Claude (`773eef6`)
+  - 異動檔案：`README.md`, `casemgr/quotes.py`, `tests/test_step2.py`
+- **14:18** — **不可核准自己建立的報價** — Stella NJ Lin (`6d70056`)
+  - 異動檔案：`README.md`, `casemgr/quotes.py`, `tests/test_step2.py`
+- **14:17** — **PIN 登入與核准補強（以 step3 為基礎）** — Josh (`c84c9fb`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/db.py`, `casemgr/quotes.py`, `scripts/set_pin.py`, `tests/test_pin_login.py`
+- **14:10** — **合併 step2（PIN 登入）；測試改用測試專用設定；CASEMGR_CONFIG 可指定設定資料夾** — Stella NJ Lin (`3ecb322`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/db.py`, `scripts/set_pin.py`, `tests/test_auth.py`
+- **14:09** — **整合 #2 的 PIN 登入：核准與寄送只認登入身分** — Stella NJ Lin (`86c4e70`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/auth.py`, `casemgr/db.py`, `scripts/set_pin.py`, `tests/test_auth.py`
+- **14:01** — **移除企劃書以外的自設資料，未提供的設定標示待提供** — Stella NJ Lin (`391582e`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/mailer.py`, `casemgr/xlsx_config.py`, `config/common.json`, `config/industries/call_center.json`, `config/industries/event.json`, `config/industries/renovation.json`, `config/tenants.json`, `samples/emails/01-qinghe-inquiry.eml`, `samples/emails/02-qinghe-forwarded.eml`, `samples/emails/03-newsletter.eml`, `samples/emails/04-auto-reply.eml`, `samples/emails/05-suspicious.eml`, `scripts/seed_demo.py`, `tests/fixtures/README.md`, `tests/fixtures/config/common.json`, `tests/fixtures/config/industries/call_center.json`, `tests/fixtures/config/industries/event.json`, `tests/fixtures/config/industries/renovation.json`, `tests/fixtures/config/tenants.json`, `tests/test_cases.py`, `tests/test_shipped_config.py`, `tests/test_step2.py`, `tests/test_step3.py`, `tests/test_workdays.py`
+- **13:54** — **第三步驟：白名單公式引擎、設定驅動計價、XLSX 設定匯入、EML 素材匯入** — Stella NJ Lin (`646f024`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/costing.py`, `casemgr/documents.py`, `casemgr/formula.py`, `casemgr/ingest.py`, `casemgr/xlsx_config.py`, `config/industries/call_center.json`, `config/industries/event.json`, `config/industries/renovation.json`, `requirements.txt`, `samples/emails/01-qinghe-inquiry.eml`, `samples/emails/02-qinghe-forwarded.eml`, `samples/emails/03-newsletter.eml`, `samples/emails/04-auto-reply.eml`, `samples/emails/05-suspicious.eml`, `tests/test_step3.py`
+- **13:46** — **第二步驟：核准加簽、寄信、DOCX 報價單、主管週報、可疑來信** — Stella NJ Lin (`af79ddf`)
+  - 異動檔案：`README.md`, `app.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/db.py`, `casemgr/documents.py`, `casemgr/mailer.py`, `casemgr/quotes.py`, `casemgr/report.py`, `casemgr/workflow.py`, `config/common.json`, `config/tenants.json`, `requirements.txt`, `scripts/seed_demo.py`, `tests/test_step2.py`
+- **12:05** — **第一步驟：案件管理與報價試算 MVP** — Stella NJ Lin (`9701a8f`)
+  - 異動檔案：`.github/workflows/ci.yml`, `.gitignore`, `README.md`, `app.py`, `casemgr/__init__.py`, `casemgr/cases.py`, `casemgr/config.py`, `casemgr/db.py`, `casemgr/pricing.py`, `casemgr/quotes.py`, `casemgr/workdays.py`, `config/common.json`, `config/industries/call_center.json`, `config/industries/event.json`, `config/industries/renovation.json`, `config/tenants.json`, `requirements.txt`, `scripts/seed_demo.py`, `tests/conftest.py`, `tests/test_cases.py`, `tests/test_pricing.py`, `tests/test_workdays.py`

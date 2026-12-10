@@ -1,0 +1,71 @@
+{
+  "_說明": "試用公司與人員名單（虛構題目資料）。核准角色只認此名單，不認來信或畫面自選身分。",
+  "tenants": [
+    {
+      "code": "lingyue",
+      "name": "聆悅客服管理",
+      "industry": "call_center",
+      "staff": [
+        {
+          "name": "業務A",
+          "role": "業務",
+          "email": "sales-a@test.example"
+        },
+        {
+          "name": "主管A",
+          "role": "業務主管",
+          "email": "manager-a@test.example"
+        },
+        {
+          "name": "總經理A",
+          "role": "總經理",
+          "email": "gm-a@test.example"
+        }
+      ]
+    },
+    {
+      "code": "nixi",
+      "name": "霓汐活動製作",
+      "industry": "event",
+      "staff": [
+        {
+          "name": "業務B",
+          "role": "業務",
+          "email": "sales-b@test.example"
+        },
+        {
+          "name": "主管B",
+          "role": "業務主管",
+          "email": "manager-b@test.example"
+        },
+        {
+          "name": "總經理B",
+          "role": "總經理",
+          "email": "gm-b@test.example"
+        }
+      ]
+    },
+    {
+      "code": "muqi",
+      "name": "木七空間設計",
+      "industry": "renovation",
+      "staff": [
+        {
+          "name": "業務C",
+          "role": "業務",
+          "email": "sales-c@test.example"
+        },
+        {
+          "name": "主管C",
+          "role": "業務主管",
+          "email": "manager-c@test.example"
+        },
+        {
+          "name": "總經理C",
+          "role": "總經理",
+          "email": "gm-c@test.example"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,198 @@
+"""SQLite 資料庫：租戶、客戶、案件、來源證據、需求候選與確認值、報價版本、追問與異動事件。"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS tenants (
+    id INTEGER PRIMARY KEY,
+    code TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    industry TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS staff (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (tenant_id, name)
+);
+CREATE TABLE IF NOT EXISTS company_aliases (
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    alias_norm TEXT NOT NULL,
+    company_norm TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, alias_norm)
+);
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_no TEXT NOT NULL,
+    company_name TEXT NOT NULL,
+    company_norm TEXT NOT NULL,
+    contact_email TEXT,            -- 登記信箱（歸案鍵之一）
+    owner TEXT,                    -- 負責業務
+    stage TEXT NOT NULL DEFAULT '可行性評估',
+    needs_review INTEGER NOT NULL DEFAULT 0,
+    review_note TEXT,
+    first_contact_on TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (tenant_id, case_no)
+);
+CREATE TABLE IF NOT EXISTS sources (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER REFERENCES cases(id),
+    kind TEXT NOT NULL,            -- 客戶來信 / 錄音逐字稿 / 業務筆記
+    ref TEXT,                      -- 原檔名或附錄編號，例如 M24
+    received_on TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    duplicate_of INTEGER REFERENCES sources(id),
+    body TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS ix_sources_fp ON sources(tenant_id, fingerprint);
+CREATE TABLE IF NOT EXISTS candidates (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    source_id INTEGER NOT NULL REFERENCES sources(id),
+    field TEXT NOT NULL,
+    value TEXT NOT NULL,           -- JSON 編碼
+    quote TEXT,                    -- 原句
+    said_on TEXT NOT NULL,
+    approximate INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS requirements (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    field TEXT NOT NULL,
+    value TEXT NOT NULL,           -- JSON 編碼
+    candidate_id INTEGER REFERENCES candidates(id),
+    confirmed_by TEXT NOT NULL,
+    reason TEXT,
+    version INTEGER NOT NULL,
+    confirmed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS quotes (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    version INTEGER NOT NULL,
+    quote_date TEXT NOT NULL,
+    cost INTEGER NOT NULL,
+    mgmt_fee INTEGER NOT NULL,
+    suggested_ex_tax INTEGER NOT NULL,
+    floor_ex_tax INTEGER NOT NULL,
+    price_ex_tax INTEGER NOT NULL,
+    total_incl_tax INTEGER NOT NULL,
+    margin TEXT NOT NULL,
+    items TEXT NOT NULL,           -- JSON
+    required_roles TEXT NOT NULL,  -- JSON
+    status TEXT NOT NULL DEFAULT '待送核',  -- 待送核 / 待加簽 / 已核准 / 已寄出 / 作廢
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (case_id, version)
+);
+CREATE TABLE IF NOT EXISTS approvals (
+    id INTEGER PRIMARY KEY,
+    quote_id INTEGER NOT NULL REFERENCES quotes(id),
+    role TEXT NOT NULL,            -- 業務主管 / 總經理
+    approver TEXT NOT NULL,
+    decision TEXT NOT NULL,        -- 核准 / 退回
+    note TEXT,
+    at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (quote_id, role)
+);
+CREATE TABLE IF NOT EXISTS outbox (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER REFERENCES cases(id),  -- 週報為 NULL
+    dedup_key TEXT UNIQUE NOT NULL,        -- 租戶|案件|類型|版本，重跑不重寄
+    send_type TEXT NOT NULL,       -- 報價 / 補件 / 週報
+    doc_version TEXT NOT NULL,     -- 報價版次或補件信日期
+    to_addr TEXT NOT NULL,
+    cc_addr TEXT,
+    delivered_to TEXT,             -- 測試模式實際投遞地址
+    subject TEXT NOT NULL,
+    attachment_sha256 TEXT,
+    status TEXT NOT NULL,          -- 寄送中 / 已寄出 / 失敗 / 結果不明
+    error TEXT,
+    actor TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS history_quotes (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    quote_no TEXT,
+    quote_date TEXT,
+    quote_date_basis TEXT,         -- 報價日 / 以寄送日代入
+    sent_on TEXT,
+    approval TEXT,                 -- D07 核准欄原值
+    approved INTEGER,              -- 1 有核准紀錄 / 0 無
+    price_ex_tax INTEGER,
+    price_incl_tax INTEGER,
+    anomaly TEXT,                  -- 例如：已寄但未送核
+    fixed_on TEXT,                 -- 異常已修正（保留原狀，只記錄處理）
+    source_file TEXT,
+    source_row INTEGER,
+    UNIQUE (case_id, quote_no)
+);
+CREATE TABLE IF NOT EXISTS followups (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    sent_on TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    missing_fields TEXT NOT NULL,  -- JSON
+    resolved_on TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER REFERENCES cases(id),
+    kind TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    detail TEXT,                   -- JSON
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 登入嘗試（含不存在的帳號），用來做連續輸錯鎖定
+CREATE TABLE IF NOT EXISTS login_attempts (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+
+# 舊資料庫補欄位（CREATE TABLE IF NOT EXISTS 不會新增欄位）
+MIGRATIONS = {
+    "quotes": {"quote_no": "TEXT", "included": "TEXT", "excluded": "TEXT", "sent_on": "TEXT"},
+    # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
+    "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
+              "account_requested_at": "TEXT"},
+    "sources": {"suspicious": "INTEGER NOT NULL DEFAULT 0", "suspicious_reason": "TEXT",
+                "sender": "TEXT"},   # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col, decl in cols.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+    # 索引要等欄位補齊後才能建立
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_username ON staff(username)")
+    conn.commit()
+
+
+def connect(path: str | Path = "data/casemgr.db") -> sqlite3.Connection:
+    if str(path) != ":memory:":
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(SCHEMA)
+    _migrate(conn)
+    return conn

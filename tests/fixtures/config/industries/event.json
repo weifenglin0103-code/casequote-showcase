@@ -1,0 +1,126 @@
+{
+  "_說明": "範例設定：欄位待以 D06/D09 原生設定取代。費率由試算說明 v1.0 活動算例 A 反推（管理費 12%、目標毛利 30%、底價毛利 18%）。計價參數與公式為示範值，須以 D09 原生設定取代；regression 為本設定的自我一致算例。",
+  "code": "event",
+  "name": "活動製作",
+  "followup_workdays": 2,
+  "quote_valid_days": 7,
+  "quote_remind_days": 2,
+  "pricing": {
+    "mgmt_fee_rate": "0.12",
+    "target_margin": "0.30",
+    "min_margin": "0.18"
+  },
+  "fields": [
+    {
+      "code": "event_date",
+      "label": "活動日期",
+      "type": "date",
+      "required": true
+    },
+    {
+      "code": "attendees",
+      "label": "參加人數",
+      "type": "number",
+      "required": true
+    },
+    {
+      "code": "venue",
+      "label": "場地",
+      "type": "text",
+      "required": true
+    },
+    {
+      "code": "service_items",
+      "label": "服務內容",
+      "type": "multi",
+      "required": true,
+      "options": [
+        "舞台",
+        "燈光",
+        "音響",
+        "場佈",
+        "主持",
+        "餐飲"
+      ]
+    },
+    {
+      "code": "setup_halfdays",
+      "label": "進場半天數",
+      "type": "number",
+      "required": false
+    }
+  ],
+  "params": {
+    "staff_per_person": "40",
+    "stage_fee": "15000",
+    "lighting_fee": "12000",
+    "sound_fee": "10000",
+    "deco_fee": "8000",
+    "host_fee": "6000",
+    "catering_per_person": "450",
+    "halfday_fee": "3000"
+  },
+  "derived": [],
+  "pricing_items": [
+    {
+      "code": "personnel",
+      "label": "現場人力",
+      "formula": "attendees * staff_per_person"
+    },
+    {
+      "code": "stage",
+      "label": "舞台搭設",
+      "formula": "if(\"舞台\" in service_items, stage_fee, 0)"
+    },
+    {
+      "code": "lighting",
+      "label": "燈光",
+      "formula": "if(\"燈光\" in service_items, lighting_fee, 0)"
+    },
+    {
+      "code": "sound",
+      "label": "音響",
+      "formula": "if(\"音響\" in service_items, sound_fee, 0)"
+    },
+    {
+      "code": "deco",
+      "label": "場地佈置",
+      "formula": "if(\"場佈\" in service_items, deco_fee, 0)"
+    },
+    {
+      "code": "host",
+      "label": "主持",
+      "formula": "if(\"主持\" in service_items, host_fee, 0)"
+    },
+    {
+      "code": "catering",
+      "label": "餐飲",
+      "formula": "if(\"餐飲\" in service_items, attendees * catering_per_person, 0)"
+    },
+    {
+      "code": "setup",
+      "label": "進場",
+      "formula": "coalesce(setup_halfdays, 1) * halfday_fee"
+    }
+  ],
+  "regression": [
+    {
+      "name": "示範：150 人、舞台＋場佈、兩個半天進場",
+      "inputs": {
+        "attendees": 150,
+        "service_items": [
+          "舞台",
+          "場佈"
+        ],
+        "setup_halfdays": 2
+      },
+      "expected": {
+        "cost": 35000,
+        "mgmt_fee": 4200,
+        "suggested_ex_tax": 56000,
+        "floor_ex_tax": 47805,
+        "total_incl_tax": 58800
+      }
+    }
+  ]
+}

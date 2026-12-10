@@ -1,0 +1,125 @@
+{
+  "_說明": "範例設定：欄位待以 D10 原生設定取代。費率由試算說明 v1.0 裝潢算例 B 反推（管理費 10%、目標毛利 25%、底價毛利 15%）。1 坪 = 3.3058 m²。計價參數與公式為示範值，須以 D10 原生設定取代。",
+  "code": "renovation",
+  "name": "裝潢",
+  "followup_workdays": 3,
+  "quote_valid_days": 14,
+  "quote_remind_days": 3,
+  "pricing": {
+    "mgmt_fee_rate": "0.10",
+    "target_margin": "0.25",
+    "min_margin": "0.15"
+  },
+  "fields": [
+    {
+      "code": "site_type",
+      "label": "案場類型",
+      "type": "enum",
+      "required": true,
+      "options": [
+        "住宅",
+        "辦公室",
+        "店面",
+        "展示間",
+        "診所"
+      ]
+    },
+    {
+      "code": "area_ping",
+      "label": "面積（坪）",
+      "type": "number",
+      "required": true
+    },
+    {
+      "code": "material_grade",
+      "label": "材料等級",
+      "type": "enum",
+      "required": true,
+      "options": [
+        "高",
+        "中",
+        "低"
+      ]
+    },
+    {
+      "code": "completion_date",
+      "label": "完工日",
+      "type": "date",
+      "required": true
+    },
+    {
+      "code": "demolition",
+      "label": "含拆除",
+      "type": "bool",
+      "required": false
+    }
+  ],
+  "params": {
+    "grade_high": "9000",
+    "grade_mid": "6500",
+    "grade_low": "4500",
+    "demolition_per_ping": "800",
+    "clinic_surcharge_rate": "0.15",
+    "rush_days": "45",
+    "rush_rate": "0.10"
+  },
+  "derived": [
+    {
+      "code": "unit_price",
+      "label": "每坪單價",
+      "formula": "if(material_grade == \"高\", grade_high, if(material_grade == \"中\", grade_mid, grade_low))"
+    },
+    {
+      "code": "base_work",
+      "label": "基本工程",
+      "formula": "area_ping * unit_price"
+    },
+    {
+      "code": "lead_days",
+      "label": "工期天數",
+      "formula": "days_between(start_date, completion_date)"
+    }
+  ],
+  "pricing_items": [
+    {
+      "code": "construction",
+      "label": "裝修工程",
+      "formula": "base_work"
+    },
+    {
+      "code": "demolition_work",
+      "label": "拆除",
+      "formula": "if(coalesce(demolition, False), area_ping * demolition_per_ping, 0)"
+    },
+    {
+      "code": "clinic",
+      "label": "診所規範加成",
+      "formula": "if(site_type == \"診所\", base_work * clinic_surcharge_rate, 0)"
+    },
+    {
+      "code": "rush",
+      "label": "趕工加成",
+      "formula": "if(lead_days < rush_days, base_work * rush_rate, 0)"
+    }
+  ],
+  "regression": [
+    {
+      "name": "示範：35 坪店面、中等材料、含拆除、工期 49 天",
+      "inputs": {
+        "area_ping": 35,
+        "material_grade": "中",
+        "site_type": "店面",
+        "demolition": true,
+        "start_date": "2026-11-01",
+        "completion_date": "2026-12-20"
+      },
+      "expected": {
+        "cost": 255500,
+        "mgmt_fee": 25550,
+        "suggested_ex_tax": 374733,
+        "floor_ex_tax": 330647,
+        "total_incl_tax": 393470
+      }
+    }
+  ]
+}

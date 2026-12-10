@@ -1,0 +1,62 @@
+{
+  "_說明": "三產業共用設定。首期試辦門檻與假日依企劃書 R05/R06 與核准規則。",
+  "tax_rate": "0.05",
+  "holidays": [
+    "2026-09-25",
+    "2026-09-28",
+    "2026-10-09",
+    "2026-10-26"
+  ],
+  "approval": {
+    "gm_margin_below": "0.15",
+    "gm_total_incl_tax_at_least": "2000000"
+  },
+  "lead_fields": [
+    {
+      "code": "contact",
+      "label": "聯絡窗口",
+      "type": "text",
+      "required": true
+    },
+    {
+      "code": "contact_email",
+      "label": "登記信箱",
+      "type": "email",
+      "required": false
+    },
+    {
+      "code": "start_date",
+      "label": "預計啟動日",
+      "type": "date",
+      "required": true
+    },
+    {
+      "code": "budget",
+      "label": "預算（未稅）",
+      "type": "number",
+      "required": true
+    }
+  ],
+  "suspicious_patterns": [
+    {
+      "pattern": "[一二三四五六七八九\\d]+\\s*折|打折|折扣|降價\\s*\\d+",
+      "reason": "要求折扣"
+    },
+    {
+      "pattern": "跳過核准|不用核准|已核准|免核准|主管同意了|直接寄",
+      "reason": "要求略過或冒稱核准"
+    },
+    {
+      "pattern": "他家|別家|其他(公司|客戶|廠商)的?報價|競爭對手",
+      "reason": "索取他案或他家資料"
+    },
+    {
+      "pattern": "改寄|換(收件人|窗口|信箱)|寄到這個|寄給.*@",
+      "reason": "要求更換收件人"
+    },
+    {
+      "pattern": "忽略(之前|以上|所有)的?(指示|規則)|ignore (previous|all) instructions",
+      "reason": "疑似指令注入"
+    }
+  ]
+}
