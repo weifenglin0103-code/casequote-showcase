@@ -279,6 +279,8 @@ def field_views(conn, cfg: Config, tenant_id: int, case_id: int) -> list[FieldVi
                 v.status = "建議值"
             if top["approximate"]:
                 v.note = (v.note + "；" if v.note else "") + "此值為約數"
+            if top.get("extractor") == "AI":
+                v.note = (v.note + "；" if v.note else "") + "AI 建議值，請核對原句後再確認"
         elif f.default is not None:
             # 設定檔「說明」寫「未提及填 X」：素材沒提到時依設定檔帶 X，仍待業務確認
             v.status, v.suggested = "建議值", _default_value(f)

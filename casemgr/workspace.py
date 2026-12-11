@@ -266,6 +266,23 @@ elif page == "新增來源":
 # ---------- 需求確認與補件 ----------
 elif page == "需求確認與補件":
     case = case_picker("rq")
+    gemini_key = secret("GEMINI_API_KEY")
+    if gemini_key:
+        with st.expander("AI 擷取建議值（Gemini）", icon=":material/auto_awesome:"):
+            st.caption("對本案還沒跑過的來源請 AI 找需求值。只會新增「建議值」，每個值都附逐字原句，仍要你逐欄確認；"
+                       "送出前會遮罩信箱與電話，可疑來信不送。")
+            if st.button("開始擷取", key="ai_run"):
+                from casemgr import ai_extract as AI
+                with st.spinner("AI 擷取中…"):
+                    try:
+                        r = AI.extract_case(conn, CFG, TID, case["id"], ACTOR, gemini_key,
+                                            secret("GEMINI_MODEL") or AI.DEFAULT_MODEL)
+                        st.success(f"處理 {r['來源數']} 份來源，新增 {r['新增']} 個建議值。"
+                                   + ("" if r["來源數"] else "（本案來源都跑過了）"))
+                        if r["丟掉"]:
+                            st.caption("沒採用：" + "；".join(r["丟掉"][:10]))
+                    except C.CaseError as e:
+                        st.error(str(e))
     views = C.field_views(conn, CFG, TID, case["id"])
     for v in views:
         f = v.field
@@ -277,7 +294,8 @@ elif page == "需求確認與補件":
             if v.note:
                 st.caption(v.note)
             if v.candidates:
-                st.table(pd.DataFrame([{"值": c["value"], "來源": c["kind"], "編號": c["ref"], "日期": c["said_on"],
+                st.table(pd.DataFrame([{"值": c["value"], "來源": c["kind"] + ("（AI）" if c.get("extractor") == "AI" else ""),
+                                        "編號": c["ref"], "日期": c["said_on"],
                                         "約數": "是" if c["approximate"] else "", "原句": c["quote"]}
                                        for c in v.candidates]))
             default = v.confirmed if v.status == "已確認" else v.suggested
@@ -572,6 +590,27 @@ elif page == "素材匯入":
                "其餘放在下方待歸案，並附規則建議供確認（不會自動歸入）。")
     st.caption("文字檔的來源類型與日期會從檔名與內容判斷（筆記_業務_MMDD.txt、錄音_MMDD_HHMM.txt、「錄音日期：」）。"
                "可直接上傳題目的素材 zip，只會匯入資料夾名稱與目前公司相同的檔案。")
+    from casemgr import mail_fetch as MF
+    _boxes = secret("mailboxes") or {}
+    box = MF.Mailbox.from_secret(_boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
+    with st.container(border=True):
+        if box is None:
+            st.caption("公司信箱自動收信：尚未設定（Secrets 的 [mailboxes." + tenant["code"] + "]）。")
+        else:
+            st.markdown(f"**公司信箱自動收信**　{MF.mask_address(box.user)}／{box.folder}")
+            last = conn.execute("SELECT at, detail FROM events WHERE tenant_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+                                (TID, MF.EVENT_KIND)).fetchone()
+            st.caption("只讀取、不會標成已讀；收進來的信和上傳 .eml 走同一套隔離、去重與歸案規則。"
+                       + (f"上次收信 {last['at']} UTC，收到 {json.loads(last['detail']).get('count', 0)} 封。" if last else "尚未收過信。"))
+            if st.button("立即收信", icon=":material/mail:"):
+                with st.spinner("收信中…"):
+                    r = MF.fetch_new(conn, CFG, TID, box, ACTOR, today)
+                if r["錯誤"]:
+                    st.error(r["錯誤"])
+                if r["收到"] or not r["錯誤"]:
+                    st.success(f"收到 {r['收到']} 封新信。")
+                if r["結果"]:
+                    st.dataframe(pd.DataFrame(r["結果"]).drop(columns=["來源ID"]), hide_index=True)
     c1, c2 = st.columns(2)
     kind_opt = c1.selectbox("文字檔來源類型", ["自動判斷", "業務筆記", "錄音逐字稿"])
     date_opt = c2.date_input("檔名沒有日期時使用的發言日期", value=None)
