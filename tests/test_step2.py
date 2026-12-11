@@ -311,3 +311,19 @@ def test_followup_todo_cleared_only_by_real_reply(conn, mail):
     assert ev(date(2026, 10, 12)) == [] and ev(date(2026, 10, 13)) == ["今日到期"] and ev(date(2026, 10, 14)) == ["已逾期"]
     C.resolve_followup(conn, tid, r.case_id, date(2026, 10, 14), "業務B", "客戶來信補齊預算")
     assert ev(date(2026, 10, 14)) == []
+
+
+def test_customer_pdf_same_content_no_internal_numbers(conn, tmp_path):
+    from casemgr.documents import build_quote_pdf
+    pdfplumber = pytest.importorskip("pdfplumber")
+    tid, cid = proposal_case(conn)
+    qid = make_quote(conn, tid, cid)
+    data = customer_quote_data(conn, CFG, tid, qid)
+    pdf = build_quote_pdf(data)
+    assert pdf.startswith(b"%PDF")
+    (tmp_path / "q.pdf").write_bytes(pdf)
+    with pdfplumber.open(tmp_path / "q.pdf") as doc:
+        text = "".join(p.extract_text() or "" for p in doc.pages)
+    assert "84,924" in text and data["quote_no"] in text and "2026-10-16" in text
+    for word in ("成本", "管理費", "毛利", "底價"):
+        assert word not in text

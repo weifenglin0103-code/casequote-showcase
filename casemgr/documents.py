@@ -1,4 +1,4 @@
-"""客戶報價單（DOCX）。對外欄位採白名單：成本、管理費、毛利率、底價絕不寫入客戶文件。"""
+"""客戶報價單（DOCX／PDF）。對外欄位採白名單：成本、管理費、毛利率、底價絕不寫入客戶文件。"""
 from __future__ import annotations
 
 import io
@@ -98,4 +98,90 @@ def build_quote_docx(data: dict) -> bytes:
     doc.add_paragraph(f"本報價單自報價日起 {data['valid_days']} 日內有效。")
     buf = io.BytesIO()
     doc.save(buf)
+    return buf.getvalue()
+
+
+# 會內嵌進 PDF 的 TrueType 中文字型（reportlab 不支援 CFF 外框的 OTF／TTC，例如 Noto CJK）。
+# Streamlit Cloud 由 packages.txt 安裝 fonts-wqy-zenhei；其他環境可用 CASEMGR_PDF_FONT 指定字型檔。
+PDF_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/arphic/uming.ttc",
+    "C:/Windows/Fonts/msjh.ttc",
+    "C:/Windows/Fonts/mingliu.ttc",
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+)
+
+
+def _pdf_font() -> str:
+    """註冊並回傳字型名稱。找不到可內嵌的字型時退回內建 MSung-Light（不內嵌，部分檢視器會缺字）。"""
+    import os
+
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    if "CaseQuoteCJK" in pdfmetrics.getRegisteredFontNames():
+        return "CaseQuoteCJK"
+    env = os.environ.get("CASEMGR_PDF_FONT", "")
+    for path in ([env] if env else []) + list(PDF_FONT_CANDIDATES):
+        if path and os.path.exists(path):
+            try:
+                pdfmetrics.registerFont(TTFont("CaseQuoteCJK", path, subfontIndex=0))
+                return "CaseQuoteCJK"
+            except Exception:  # noqa: BLE001  CFF 外框或損壞的字型檔，換下一個
+                continue
+    if "MSung-Light" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(UnicodeCIDFont("MSung-Light"))
+    return "MSung-Light"
+
+
+def build_quote_pdf(data: dict) -> bytes:
+    """與 DOCX 同內容的 PDF。字型見 _pdf_font()。"""
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from xml.sax.saxutils import escape
+
+    font = _pdf_font()
+    body = ParagraphStyle("b", fontName=font, fontSize=10.5, leading=15)
+    h1 = ParagraphStyle("h1", parent=body, fontSize=20, leading=26, alignment=TA_CENTER)
+    sub = ParagraphStyle("s", parent=body, alignment=TA_CENTER, textColor=colors.HexColor("#555555"))
+    h2 = ParagraphStyle("h2", parent=body, fontSize=13, leading=18, spaceBefore=10, spaceAfter=4)
+    P = lambda t, st=body: Paragraph(escape(str(t)), st)  # noqa: E731
+    who = lambda n, e: "／".join(x for x in (n, e) if x)  # noqa: E731
+
+    def grid(rows, header, widths, right=False):
+        t = Table([[P(h) for h in header]] + [[P(a), P(b)] for a, b in rows], colWidths=widths)
+        style = [("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#999999")),
+                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF1F6")),
+                 ("VALIGN", (0, 0), (-1, -1), "TOP")]
+        if right:
+            style.append(("ALIGN", (1, 0), (1, -1), "RIGHT"))
+        t.setStyle(TableStyle(style))
+        return t
+
+    w = A4[0] - 40 * mm
+    story = [P("報　價　單", h1), P(data["vendor"], sub), Spacer(1, 6 * mm),
+             grid([("報價單號", data["quote_no"]), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
+                   ("客戶名稱", data["company"]), ("窗口", who(data["contact_name"], data["contact_email"])),
+                   ("負責業務", who(data["owner_name"], data["owner_email"]))], ("欄位", "內容"), [35 * mm, w - 35 * mm]),
+             P("項目明細", h2),
+             grid([(s["label"], s["desc"]) for s in data["services"]], ("項目", "數量與說明"), [60 * mm, w - 60 * mm]),
+             Spacer(1, 4 * mm)]
+    totals = grid([("未稅合計", f"{data['price_ex_tax']:,}"), ("營業稅 5%", f"{data['tax']:,}"),
+                   ("含稅總價", f"{data['total_incl_tax']:,}")], ("", "金額（元）"), [40 * mm, 40 * mm], right=True)
+    totals.hAlign = "RIGHT"
+    story.append(totals)
+    for title, items in (("範圍包含", data["included"]), ("範圍不包含", data["excluded"])):
+        story.append(P(title, h2))
+        story += [P(f"・{x}") for x in items] or [P("（無）")]
+    story += [P("備註", h2), P(f"本報價單自報價日起 {data['valid_days']} 日內有效。")]
+
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm,
+                      bottomMargin=18 * mm, title=f"報價單 {data['quote_no']}", author=data["vendor"]).build(story)
     return buf.getvalue()
