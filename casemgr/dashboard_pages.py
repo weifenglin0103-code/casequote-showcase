@@ -58,11 +58,17 @@ def _won_trend(conn, tid, today):
     st.caption("含稅金額，依推進到「簽約」的日期歸月。" + ("" if any(r["金額"] for r in data) else "目前尚無成交金額。"))
 
 
+def _mine_toggle(me, label: str) -> bool:
+    """業務固定只看自己的；主管與總經理可切換只看自己。"""
+    if me["role"] not in (D.ROLE_MANAGER, D.ROLE_GM):
+        return True
+    return st.toggle(label, value=False)
+
+
 def _workbench(conn, cfg, tid, me, today):
     role, name = me["role"], me["name"]
     is_sales = role not in (D.ROLE_MANAGER, D.ROLE_GM)
-    scope_all = st.toggle("顯示全公司", value=not is_sales, help="業務預設只看自己負責的案件。") if is_sales else True
-    owner = None if scope_all else name
+    owner = name if is_sales else None          # 業務只看自己負責的案件
     _metrics(D.kpis(conn, cfg, tid, today, owner), role)
     todos = [t for t in todo_items(conn, cfg, tid, today) if owner is None or t["責任人"] == owner]
     urgent = [t for t in todos if t["狀態"] in D.OVERDUE | D.DUE_TODAY or t["狀態"] in ("待處理", "待查核")]
@@ -127,7 +133,7 @@ def _workbench(conn, cfg, tid, me, today):
 
 
 def _board(conn, cfg, tid, me, today):
-    mine = st.toggle("只看我的案件", value=me["role"] not in (D.ROLE_MANAGER, D.ROLE_GM))
+    mine = _mine_toggle(me, "只看我的案件")
     cols = D.board(conn, cfg, tid, today, me["name"] if mine else None)
     show_lost = st.checkbox("顯示未成交", value=False)
     stages = STAGES + ([LOST] if show_lost else [])
@@ -143,7 +149,7 @@ def _board(conn, cfg, tid, me, today):
 
 
 def _customers(conn, tid, me):
-    mine = st.toggle("只看我負責的客戶", value=me["role"] not in (D.ROLE_MANAGER, D.ROLE_GM))
+    mine = _mine_toggle(me, "只看我負責的客戶")
     rows = D.customers(conn, tid, me["name"] if mine else None)
     q = st.text_input("搜尋客戶、網域或窗口", placeholder="例如 senguo 或 森果").strip().casefold()
     rows = [r for r in rows if not q or any(q in str(r[k]).casefold() for k in ("客戶", "網域", "窗口", "案號"))]
@@ -157,7 +163,7 @@ def _customers(conn, tid, me):
 
 
 def _calendar(conn, cfg, tid, me, today):
-    mine = st.toggle("只看我的事件", value=me["role"] not in (D.ROLE_MANAGER, D.ROLE_GM))
+    mine = _mine_toggle(me, "只看我的事件")
     owner = me["name"] if mine else None
     view, day = st.columns(2)
     mode = view.segmented_control("檢視", ["週", "月"], default="週") or "週"
