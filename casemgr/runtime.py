@@ -6,17 +6,33 @@ from pathlib import Path
 import streamlit as st
 from typing import Optional
 
-from casemgr import cred_store, db_sync
+from casemgr import config_sync, cred_store, db_sync
 
 from casemgr.auth import apply_account_hashes, registration_enabled
 from casemgr.cases import seed_tenants
-from casemgr.config import load_config
+from casemgr.config import CONFIG_DIR, load_config
 from casemgr.db import connect
 
 
-def app_config():
+def config_dir() -> Path:
     path = os.environ.get("CASEMGR_CONFIG")
-    return load_config(Path(path)) if path else load_config()
+    return Path(path) if path else CONFIG_DIR
+
+
+@st.cache_resource
+def config_syncer():
+    """啟動時先從 Supabase 還原設定檔（新增的廠商、上傳的產業設定），再讀設定。"""
+    cs = config_sync.ConfigSync(db_sync.from_secrets(secret), config_dir())
+    try:
+        cs.restore()
+    except Exception as e:  # noqa: BLE001
+        print(f"無法從 Supabase 還原設定檔：{type(e).__name__}: {e}")
+    return cs
+
+
+def app_config():
+    config_syncer()
+    return load_config(config_dir())
 
 
 def secret(key):
@@ -66,7 +82,14 @@ def db_syncer():
 
 
 def sync_db() -> None:
-    """每次畫面執行完呼叫：有異動就上傳快照（失敗只記錄，不影響使用）。"""
+    """每次畫面執行完呼叫：設定檔與資料庫有異動就上傳（失敗只記錄，不影響使用）。"""
+    try:
+        user = st.session_state.get("user")
+        up = config_syncer().sync(user.get("name", "") if isinstance(user, dict) else "")
+        if up:
+            print("設定檔已同步到 Supabase：" + "、".join(up))
+    except Exception as e:  # noqa: BLE001
+        print(f"設定檔同步到 Supabase 失敗：{type(e).__name__}: {e}")
     syncer = db_syncer()
     if syncer.store is None:
         return

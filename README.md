@@ -226,6 +226,8 @@ python scripts/accounts.py hash              # 產生雜湊，設為環境變數
 
 **資料庫備份到 Supabase Storage（雲端重啟不遺失案件）**：設定 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY` 後，App 每次操作完若資料有異動（間隔至少 20 秒）就把整個 SQLite 快照上傳到私有 bucket `casemgr-backups` 的 `latest.db`，並保留當天的 `daily/YYYY-MM-DD.db`；App 重啟後本機沒有資料庫時自動從 `latest.db` 還原（`casemgr/db_sync.py`）。要回復到某一天，到 Supabase Storage 把該天的檔案下載後改名上傳為 `latest.db`，再重啟 App。多人同時大量操作時，最後一次上傳的快照為準。
 
+**設定檔也同步到 Supabase Storage（新增的廠商、產業不遺失）**：同一組設定下，在管理後台新增的廠商、在「設定管理」上傳的產業設定或試用客戶設定，會存到同一個 bucket 的 `config/`（檔案以內容雜湊命名，`config/manifest.json` 記錄對應的設定檔與歷史版本）。App 重啟時先還原雲端保存的設定檔再讀設定；雲端版優先於 repo 版。只改 repo、沒在雲端改過的設定檔照常以 repo 為準；若同一個檔案兩邊都改過，要改用 repo 版請在畫面重新上傳（`casemgr/config_sync.py`）。不需要新的 SQL。
+
 **Supabase GitHub 整合**：本 repo 已連到 Supabase 專案，`supabase/migrations/` 內的 SQL 會在推送到 `main` 時自動套用到正式資料庫；要改資料表請新增 migration 檔，不要直接改已套用的檔案。
 
 **帳號存到 Supabase（雲端重啟不遺失）**：Streamlit Community Cloud 的 SQLite 重啟後會清空。在 Supabase SQL Editor 執行 `docs/supabase_credentials.sql` 建表，並在 Secrets 加入 `SUPABASE_URL` 與 `SUPABASE_SERVICE_ROLE_KEY`（service role 金鑰只放 Secrets），帳號名稱、密碼雜湊、帳號狀態與邀請碼雜湊就會同步到 Supabase，App 啟動時自動還原。沒設定時只用 SQLite。案件資料仍只存在 SQLite。
