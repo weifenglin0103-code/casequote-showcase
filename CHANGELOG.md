@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **12:52** — **資料摘要確認與分級：主管只看負責業務確認過的摘要** — Claude (`260b014`)
+  - 異動檔案：`README.md`, `casemgr/dashboard_pages.py`, `casemgr/db.py`, `casemgr/digests.py`, `casemgr/workspace.py`, `tests/test_digests.py`
 - **11:18** — **加購品項（產業設定選用分頁）；報價信改附 PDF** — Claude (`09d4f56`)
   - 異動檔案：`README.md`, `casemgr/config.py`, `casemgr/costing.py`, `casemgr/workflow.py`, `casemgr/workspace.py`, `casemgr/xlsx_config.py`, `config/industries/產業設定_活動製作.xlsx`, `tests/test_addons.py`, `tests/test_step2.py`
 - **11:13** — **客戶報價單 PDF：與 DOCX 同內容，內嵌中文字型** — Claude (`bfd6fc2`)
