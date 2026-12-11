@@ -271,6 +271,30 @@ def _apply_new_tenants(conn, entries, industries) -> None:
     st.rerun()
 
 
+def _demo_panel(conn, cfg) -> None:
+    """展示用：載入或移除示範成交資料（客戶名稱以「示範｜」開頭，可一鍵移除）。"""
+    from datetime import date
+
+    from . import demo_data as DD
+    with st.expander("示範成交資料（展示用）", icon=":material/science:"):
+        st.caption("每家建立 14 件示範案件（8 件簽約、2 件未成交、4 件進行中），成交日期分散在基準日前 6 個月，"
+                   "讓工作台、成交排行與趨勢圖有數字。客戶名稱都以「示範｜」開頭，不寄任何信，可隨時移除。")
+        rows = {r["code"]: r for r in conn.execute("SELECT * FROM tenants")}
+        codes = [t["code"] for t in cfg.tenants if t["code"] in rows]
+        pick = st.multiselect("公司", codes, default=codes, key="demo_codes",
+                              format_func=lambda c: f"{rows[c]['name']}（{c}）・示範案件 {len(DD.demo_case_ids(conn, rows[c]['id']))} 件")
+        as_of = cfg.common.base_date or date.today()
+        c1, c2 = st.columns(2)
+        if c1.button("載入（已載入的會重建）", key="demo_load", disabled=not pick):
+            done = [f"{rows[c]['name']} 簽約 {DD.load_demo(conn, rows[c]['id'], as_of)['簽約']} 件" for c in pick]
+            st.session_state[_FLASH] = "已載入示範資料：" + "、".join(done)
+            st.rerun()
+        if c2.button("全部移除", key="demo_remove", disabled=not pick):
+            n = sum(DD.remove_demo(conn, rows[c]["id"]) for c in pick)
+            st.session_state[_FLASH] = f"已移除 {n} 件示範案件，真實資料不受影響。"
+            st.rerun()
+
+
 def _company_admin(conn) -> None:
     """新增試用公司：畫面輸入一家，或上傳 Excel 一次匯入多家。"""
     import pandas as pd
@@ -296,6 +320,7 @@ def _company_admin(conn) -> None:
                                 "信箱網域": t["email_domain"], "人員數": len(t["staff"]),
                                 "案件數": counts.get(t["code"], 0)} for t in cfg.tenants]),
                  hide_index=True, width="stretch")
+    _demo_panel(conn, cfg)
     if not industries:
         st.warning("還沒有任何產業設定檔，請先到員工工作區「設定管理」上傳產業設定檔。")
         return
