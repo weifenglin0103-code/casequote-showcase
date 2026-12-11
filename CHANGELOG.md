@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **14:47** — **示範資料補上需求欄位：提案以後的案件填齊必填，可行性評估留 1～3 個缺漏** — Claude (`e06d5ad`)
+  - 異動檔案：`README.md`, `casemgr/demo_data.py`, `casemgr/login_page.py`, `tests/test_demo_data.py`
 - **14:38** — **錄音轉逐字稿儲存後自動產生錄音分析草稿（需求重點、客戶疑慮、建議追問）** — Claude (`bcb8090`)
   - 異動檔案：`casemgr/ai_assist.py`, `casemgr/workspace.py`, `tests/test_mail_ai.py`
 - **14:35** — **AI 輔助：摘要草稿（節錄逐字驗證）、下一步建議（唯讀）、錄音轉逐字稿（校對後才存）** — Claude (`e4c9d6a`)
