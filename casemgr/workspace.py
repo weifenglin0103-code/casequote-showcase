@@ -20,7 +20,7 @@ from casemgr.autoassign import safe_text
 from casemgr.ingest import (assign_source, case_sources, cases_signature, ingest_file, ingest_zip, suggest_for_source,
                             unassign_source, unassigned_source_ids, unassigned_sources)
 from casemgr.xlsx_config import validate_and_save, validate_and_save_tenants
-from casemgr.documents import build_quote_docx, customer_quote_data
+from casemgr.documents import build_quote_docx, build_quote_pdf, customer_quote_data
 from casemgr.mailer import DEFERRED, PREVIEW, MailSettings
 from casemgr.quotes import (approve_quote, approver_role_for, pending_for, pending_role, save_quote_version,
                             sendable_problems)
@@ -436,7 +436,10 @@ elif page == "核准與寄送":
                                 st.error(str(e))
             try:
                 data = customer_quote_data(conn, CFG, TID, q["id"])
-                st.download_button("下載客戶報價單 DOCX", build_quote_docx(data), f"{data['quote_no']}.docx",
+                d1, d2 = st.columns(2)
+                d1.download_button("下載客戶報價單 PDF", build_quote_pdf(data), f"{data['quote_no']}.pdf",
+                                   "application/pdf", key=f"dlp{q['id']}")
+                d2.download_button("下載客戶報價單 DOCX", build_quote_docx(data), f"{data['quote_no']}.docx",
                                    key=f"dl{q['id']}")
             except Exception as e:  # noqa: BLE001
                 st.warning(f"無法產生報價單：{e}")
