@@ -276,6 +276,7 @@ elif page == "新增來源":
                         st.session_state["src_body"] = AIA.transcribe(audio.getvalue(), audio.name, GEMINI_KEY, GEMINI_MODEL)
                         st.session_state["src_kind"] = "錄音逐字稿"
                         st.session_state["src_ref"] = audio.name
+                        st.session_state["src_from_audio"] = audio.name
                         C.log_event(conn, TID, None, "AI錄音轉逐字稿", ACTOR, file=audio.name, model=GEMINI_MODEL)
                         conn.commit()
                         st.success("已填入下方「原文」，請校對錄音日期、說話者與數字後再儲存。")
@@ -335,6 +336,17 @@ elif page == "新增來源":
                     C.add_candidate(conn, TID, m.case_id, sid, code, v, said_on, body[:200], f.label in approx)
                     n += 1
                 st.success(f"{'建立新案件' if m.created else '歸入既有案件'}，新增 {n} 個候選值。")
+                if GEMINI_KEY and kind == "錄音逐字稿" and st.session_state.pop("src_from_audio", None) and not flag:
+                    from casemgr import ai_assist as AIA
+                    if not DG.is_owner(conn, TID, m.case_id, ACTOR):
+                        st.info("錄音分析要由案件負責業務產生：請負責業務到「資料摘要」對這份逐字稿按「用 AI 產生摘要草稿」。")
+                    else:
+                        with st.spinner("AI 分析錄音內容（需求重點、客戶疑慮、建議追問）…"):
+                            try:
+                                AIA.draft_digest(conn, TID, m.case_id, sid, ACTOR, GEMINI_KEY, GEMINI_MODEL, recording=True)
+                                st.success("已產生錄音分析草稿，請到「資料摘要」校對後確認，主管才看得到。")
+                            except C.CaseError as e:
+                                st.warning(f"逐字稿已儲存，但錄音分析沒有產生：{e}")
             if m.needs_review:
                 st.warning(f"待人工核對：{m.note}")
 
@@ -521,7 +533,8 @@ elif page == "資料摘要":
                 from casemgr import ai_assist as AIA
                 with st.spinner("AI 摘要中…"):
                     try:
-                        AIA.draft_digest(conn, TID, case["id"], pick["id"], ACTOR, GEMINI_KEY, GEMINI_MODEL)
+                        AIA.draft_digest(conn, TID, case["id"], pick["id"], ACTOR, GEMINI_KEY, GEMINI_MODEL,
+                                         recording=pick["kind"] == "錄音逐字稿")
                         st.rerun()
                     except C.CaseError as e:
                         st.error(str(e))

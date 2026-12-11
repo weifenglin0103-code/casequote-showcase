@@ -197,3 +197,20 @@ def test_transcribe_checks_type_and_size():
         return "[00:01] 業務：您好"
     assert AIA.transcribe(b"ID3", "a.m4a", "k", caller=caller) == "[00:01] 業務：您好"
     assert got["as_json"] is False and got["extra_parts"][0]["inline_data"]["mime_type"] == "audio/mp4"
+
+
+def test_recording_analysis_prompt_and_title(ctx):
+    c, tid = ctx
+    cid = C.find_or_create_case(c, tid, "甲公司", "wang@jia.example", D, "x").case_id
+    sid, _ = C.register_source(c, tid, cid, "錄音逐字稿", D, "[00:01] 客戶：我們擔心夜間人力不足", ref="錄音_1014.m4a")
+    c.execute("UPDATE cases SET owner='業務A' WHERE id=?", (cid,))
+    c.commit()
+    seen = {}
+
+    def caller(prompt, **kw):
+        seen["p"] = prompt
+        return {"summary": "【需求重點】…【客戶疑慮】夜間人力【建議追問】…", "excerpts": ["我們擔心夜間人力不足"]}
+    AIA.draft_digest(c, tid, cid, sid, "業務A", "k", caller=caller, recording=True)
+    assert "【客戶疑慮】" in seen["p"]
+    [d] = DG.list_digests(c, tid, cid, "業務A")
+    assert "AI 錄音分析" in d["title"] and d["excerpts"] == ["我們擔心夜間人力不足"]
