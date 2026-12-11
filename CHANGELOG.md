@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **13:34** — **設定檔同步到 Supabase Storage：新增的廠商與產業設定在雲端重啟後自動還原** — Claude (`2eddcd9`)
+  - 異動檔案：`README.md`, `casemgr/config_sync.py`, `casemgr/runtime.py`, `tests/test_config_sync.py`
 - **13:11** — **第三批：公司信箱自動收信（IMAP 唯讀）與 AI 擷取建議值（Gemini，原句逐字驗證）** — Claude (`e02c9e6`)
   - 異動檔案：`README.md`, `casemgr/ai_extract.py`, `casemgr/cases.py`, `casemgr/db.py`, `casemgr/mail_fetch.py`, `casemgr/workspace.py`, `tests/test_mail_ai.py`
 - **13:08** — **側邊欄全站搜尋：案件編號、客戶、別名、信箱、窗口、負責業務** — Claude (`993d43d`)
