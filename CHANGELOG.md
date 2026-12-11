@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **14:24** — **修正：雲端更新程式後沿用舊連線，缺少新資料表（case_digests）導致錯誤；改為每次取用連線都確認資料表版本** — Claude (`03c386d`)
+  - 異動檔案：`casemgr/db.py`, `casemgr/runtime.py`, `tests/test_db_sync.py`
 - **14:08** — **示範成交資料：管理後台一鍵載入／移除，讓儀表板展示時有數字** — Claude (`6156e00`)
   - 異動檔案：`README.md`, `casemgr/demo_data.py`, `casemgr/login_page.py`, `tests/test_demo_data.py`
 - **14:03** — **站內通知與表單草稿：側邊欄顯示待簽核、逾期、今日到期等數量；換頁回來保留未送出的輸入** — Claude (`e1b5c62`)
