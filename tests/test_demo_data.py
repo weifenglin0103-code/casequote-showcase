@@ -68,3 +68,20 @@ def test_requirements_filled_except_early_stage():
             for v in C.field_views(c, real_cfg, tid, cid):       # 值都符合欄位型別與選項
                 if v.status == "已確認":
                     C._validate_value(v.field, v.confirmed)
+
+
+def test_demo_quote_matches_formula():
+    from casemgr.costing import case_items
+    from casemgr.pricing import calculate_quote
+    real_cfg = load_config()
+    c = connect(":memory:")
+    C.seed_tenants(c, real_cfg)
+    for code in ("LY", "NX", "MQ"):
+        tid = c.execute("SELECT id, industry FROM tenants WHERE code=?", (code,)).fetchone()
+        DD.load_demo(c, tid["id"], AS_OF, real_cfg)
+        ind = real_cfg.industries[tid["industry"]]
+        for q in c.execute("SELECT q.*, k.stage FROM quotes q JOIN cases k ON k.id=q.case_id WHERE k.tenant_id=?",
+                           (tid["id"],)).fetchall():
+            _, items = case_items(c, real_cfg, tid["id"], q["case_id"])
+            r = calculate_quote(items, ind.mgmt_fee_rate, ind.target_margin, ind.min_margin, real_cfg.common.tax_rate)
+            assert int(r.total_incl_tax) == q["total_incl_tax"], (code, q["stage"])
