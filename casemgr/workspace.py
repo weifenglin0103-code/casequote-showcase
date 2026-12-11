@@ -8,6 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from casemgr import digests as DG
+from casemgr import search as SR
 from casemgr import auth as A
 from casemgr import cases as C
 from casemgr import dashboard_pages, login_page
@@ -81,6 +82,20 @@ def open_page(name):
     st.session_state["workspace_page"] = name
 
 
+CASE_PAGES = ("需求確認與補件", "資料摘要", "報價試算")
+PICKER_KEYS = ("rq", "dg", "qt")
+
+
+def focus_case(case_id):
+    """搜尋結果：選定案件後開到需求確認頁（目前在可選案件的頁面就留在原頁）。"""
+    st.session_state["focus_case"] = case_id
+    st.session_state["global_search"] = ""
+    for k in PICKER_KEYS:
+        st.session_state.pop(k, None)
+    if st.session_state.get("workspace_page") not in CASE_PAGES:
+        st.session_state["workspace_page"] = "需求確認與補件"
+
+
 page = st.session_state.get("workspace_page", "工作台")
 with st.sidebar:
     st.title("千早數位")
@@ -88,6 +103,16 @@ with st.sidebar:
     with st.container(border=True):
         st.markdown(f"**{tenant['name']}**")
         st.caption(f"{me['name']} · {me['role']}")
+    found_q = st.text_input("搜尋案件", key="global_search", placeholder="案件編號、客戶、信箱、窗口…",
+                            label_visibility="collapsed", icon=":material/search:")
+    if found_q:
+        hits = SR.search_cases(conn, TID, found_q)
+        if not hits:
+            st.caption("找不到符合的案件")
+        for h in hits:
+            st.button(safe_text(f"{h['case_no']}　{h['company_name']}"), key=f"hit_{h['id']}", width="stretch",
+                      help=f"{h['stage']}｜{h['owner'] or '未指派'}｜符合：{'、'.join(h['matched'])}",
+                      on_click=focus_case, args=(h["id"],))
     for section, pages in WORKSPACE.items():
         st.caption(section)
         for name, (icon, _) in pages.items():
@@ -118,7 +143,9 @@ def case_picker(key):
         st.info("此公司尚無案件，請先到「新增來源」建立。")
         st.button("登錄一筆新詢價", on_click=open_page, args=("新增來源",), type="primary")
         st.stop()
-    return st.selectbox("案件", rows, key=key,
+    focus = st.session_state.get("focus_case")
+    index = next((i for i, r in enumerate(rows) if r["id"] == focus), 0)
+    return st.selectbox("案件", rows, key=key, index=index,
                         format_func=lambda r: safe_text(f"{r['case_no']}　{r['company_name']}　{r['stage']}"))
 
 
