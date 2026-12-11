@@ -45,7 +45,8 @@ def send_quote(conn, cfg: Config, settings: MailSettings, tenant_id: int, quote_
     r = send_mail(conn, settings, tenant_id=tenant_id, case_id=case["id"], send_type="報價",
                   doc_version=f"v{q['version']}", to=[case["contact_email"] or ""],
                   cc=_owner_email(conn, tenant_id, case["owner"]), subject=f"[{data['quote_no']}] 報價單",
-                  body=body, actor=actor, attachment=att, precheck=precheck)
+                  body=body, actor=actor, attachment=att, precheck=precheck,
+                  holidays=cfg.common.holidays or ())
     if r["status"] == "已寄出":
         _mark_quote_sent(conn, tenant_id, q, sent_on, actor)
     return r
@@ -62,7 +63,7 @@ def send_followup(conn, cfg: Config, settings: MailSettings, tenant_id: int, cas
     r = send_mail(conn, settings, tenant_id=tenant_id, case_id=case_id, send_type="補件",
                   doc_version=sent_on.isoformat(), to=[letter["to"]],
                   cc=_owner_email(conn, tenant_id, case["owner"]), subject=letter["subject"],
-                  body=letter["body"], actor=actor)
+                  body=letter["body"], actor=actor, holidays=cfg.common.holidays or ())
     if r["status"] == "已寄出":
         r["due_on"] = record_followup(conn, cfg, tenant_id, case_id, sent_on, actor)
     return r

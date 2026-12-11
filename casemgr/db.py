@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS outbox (
     delivered_to TEXT,             -- 測試模式實際投遞地址
     subject TEXT NOT NULL,
     attachment_sha256 TEXT,
-    status TEXT NOT NULL,          -- 寄送中 / 已寄出 / 失敗 / 結果不明
+    status TEXT NOT NULL,          -- 寄送中 / 已寄出 / 失敗 / 結果不明 / 未寄出（預覽）/ 延後寄送
     error TEXT,
     actor TEXT NOT NULL,
     at TEXT NOT NULL DEFAULT (datetime('now'))

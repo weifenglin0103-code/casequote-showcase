@@ -21,7 +21,7 @@ from casemgr.ingest import (assign_source, case_sources, cases_signature, ingest
                             unassign_source, unassigned_source_ids, unassigned_sources)
 from casemgr.xlsx_config import validate_and_save, validate_and_save_tenants
 from casemgr.documents import build_quote_docx, customer_quote_data
-from casemgr.mailer import PREVIEW, MailSettings
+from casemgr.mailer import DEFERRED, PREVIEW, MailSettings
 from casemgr.quotes import (approve_quote, approver_role_for, pending_for, pending_role, save_quote_version,
                             sendable_problems)
 from casemgr.report import render_report_html, send_weekly_report, todo_items, weekly_report
@@ -287,6 +287,8 @@ elif page == "需求確認與補件":
                     st.warning("寄信模式是 dryrun：只存成 .eml 預覽，尚未實際寄出，也還沒開始算追問期限。")
                 elif r["status"] == "已寄過":
                     st.info(r["note"])
+                elif r["status"] == DEFERRED:
+                    st.warning(f"延後寄送：{r['error']}。信沒有送出，之後再按一次即可。")
                 else:
                     st.error(f"寄送{r['status']}：{r['error']}")
             except C.CaseError as e:
@@ -447,6 +449,8 @@ elif page == "核准與寄送":
                         r = send_quote(conn, CFG, MAIL, TID, q["id"], today, ACTOR)
                         if r["status"] == PREVIEW:
                             st.warning("寄信模式是 dryrun：只存成 .eml 預覽，報價尚未寄出，狀態維持已核准。")
+                        elif r["status"] == DEFERRED:
+                            st.warning(f"延後寄送：{r['error']}。報價維持已核准，之後再按一次即可。")
                         else:
                             (st.success if r["status"] in ("已寄出", "已寄過") else st.error)(f"寄送結果：{r['status']} {r.get('error') or ''}")
                     except C.CaseError as e:

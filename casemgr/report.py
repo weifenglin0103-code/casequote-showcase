@@ -194,4 +194,4 @@ def send_weekly_report(conn, cfg: Config, settings: MailSettings, tenant_id: int
     return send_mail(conn, settings, tenant_id=tenant_id, case_id=None, send_type="週報",
                      doc_version=f"{r['start']}~{r['end']}", to=managers, cc=[],
                      subject=f"{r['tenant']} 主管週報 {r['start']}～{r['end']}", body=body, actor=actor,
-                     attachment=att)
+                     attachment=att, holidays=cfg.common.holidays or ())
