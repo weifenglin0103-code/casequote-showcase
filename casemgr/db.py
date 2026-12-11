@@ -53,6 +53,22 @@ CREATE TABLE IF NOT EXISTS sources (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ix_sources_fp ON sources(tenant_id, fingerprint);
+CREATE TABLE IF NOT EXISTS case_digests (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    source_id INTEGER REFERENCES sources(id),   -- 摘要對應的來源；空白＝整案摘要
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    excerpts TEXT NOT NULL DEFAULT '[]',        -- JSON：相關節錄，最多 6 句
+    status TEXT NOT NULL DEFAULT '草稿',        -- 草稿 / 已確認；已確認才給主管看內容
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    confirmed_by TEXT,
+    confirmed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_digests_case ON case_digests(tenant_id, case_id);
 CREATE TABLE IF NOT EXISTS candidates (
     id INTEGER PRIMARY KEY,
     case_id INTEGER NOT NULL REFERENCES cases(id),

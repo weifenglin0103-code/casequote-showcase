@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from casemgr import digests as DG
 from casemgr import auth as A
 from casemgr import cases as C
 from casemgr import dashboard_pages, login_page
@@ -59,6 +60,7 @@ WORKSPACE = {
         "案件總覽": ("dashboard", "掌握案件進度、待補資料與需要人工核對的案件。"),
         "新增來源": ("add_notes", "登錄新詢價，或將來信、逐字稿與業務筆記歸入既有案件。"),
         "需求確認與補件": ("fact_check", "確認需求依據、處理資料衝突，並向客戶追補缺漏。"),
+        "資料摘要": ("summarize", "負責業務整理並確認來源摘要；主管與總經理只看確認過的摘要與節錄。"),
         "報價試算": ("calculate", "依已確認的需求試算成本、售價與應送核的報價。"),
         "核准與寄送": ("outgoing_mail", "處理待簽核的報價版本、寄送正式報價與核對寄送紀錄。"),
     },
@@ -337,6 +339,60 @@ elif page == "需求確認與補件":
             st.error(str(e))
 
 # ---------- 報價試算 ----------
+elif page == "資料摘要":
+    case = case_picker("dg")
+    owner = DG.is_owner(conn, TID, case["id"], ACTOR)
+    if owner:
+        st.caption("你是本案負責業務：可以看原文、撰寫摘要。按「確認」後，主管與總經理才看得到摘要與節錄；確認後再修改會退回草稿。")
+    else:
+        st.info(f"本案負責業務是 {case['owner'] or '（未指派）'}。你只看得到確認過的摘要與節錄，原始來信、逐字稿與筆記不顯示。")
+    for d in DG.list_digests(conn, TID, case["id"], ACTOR):
+        src = f"{d['source_kind']}・{d['source_ref'] or ''}" if d.get("source_kind") else "整案摘要"
+        badge = "✅ 已確認" if d["status"] == DG.CONFIRMED else "📝 草稿"
+        with st.container(border=True):
+            st.markdown(f"**{safe_text(d['title'])}**　{badge}　<span style='color:gray'>{safe_text(src)}</span>",
+                        unsafe_allow_html=True)
+            if d.get("hidden"):
+                st.caption("負責業務尚未確認，內容暫不開放。")
+                continue
+            if not owner:
+                st.write(d["summary"])
+                for x in d["excerpts"]:
+                    st.markdown(f"> {safe_text(x)}")
+                st.caption(f"{d['confirmed_by']} 確認於 {d['confirmed_at']}")
+                continue
+            summ = st.text_area("摘要", d["summary"], key=f"dgs_{d['id']}", max_chars=DG.MAX_SUMMARY)
+            exc = st.text_area("相關節錄（一行一句，最多 6 句）", "\n".join(d["excerpts"]), key=f"dge_{d['id']}")
+            b1, b2, b3 = st.columns(3)
+            for col, label, action in ((b1, "存草稿", "save"), (b2, "確認（主管可看）", "confirm"), (b3, "刪除", "delete")):
+                if col.button(label, key=f"dg{action}_{d['id']}", type="primary" if action == "confirm" else "secondary"):
+                    try:
+                        DG.update_digest(conn, TID, d["id"], ACTOR, action, summ, exc.splitlines())
+                        st.rerun()
+                    except C.CaseError as e:
+                        st.error(str(e))
+    if owner:
+        st.subheader("新增摘要")
+        sources = DG.case_sources(conn, TID, case["id"])
+        pick = st.selectbox("對應來源", [None] + sources, key="dg_src",
+                            format_func=lambda r: "整案摘要" if r is None else
+                            safe_text(f"{r['kind']}・{r['ref'] or ''}・{r['received_on']}"))
+        if pick:
+            with st.expander("原文（只有負責業務看得到）"):
+                st.text((pick["body"] or "")[:5000])
+        title = st.text_input("標題", value="" if pick is None else f"{pick['kind']} {pick['ref'] or ''}".strip(), key="dg_title")
+        summ = st.text_area("摘要", key="dg_summary", max_chars=DG.MAX_SUMMARY)
+        default_exc = "\n".join(DG.suggested_excerpts(conn, TID, pick["id"])) if pick else ""
+        exc = st.text_area("相關節錄（一行一句，最多 6 句；已帶入此來源擷取到的原句）", default_exc,
+                           key=f"dg_exc_{pick['id'] if pick else 0}")
+        if st.button("新增為草稿", type="primary"):
+            try:
+                DG.add_digest(conn, TID, case["id"], ACTOR, title, summ, exc.splitlines(), pick["id"] if pick else None)
+                st.success("已新增草稿，確認後主管才看得到。")
+                st.rerun()
+            except C.CaseError as e:
+                st.error(str(e))
+
 elif page == "報價試算":
     st.caption("內部試算視圖")
     case = case_picker("qt")

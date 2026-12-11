@@ -72,6 +72,10 @@ def _workbench(conn, cfg, tid, me, today):
         st.caption(f"基準日 {today:%Y-%m-%d}｜逾期與今天到期的排在前面")
         urgent.sort(key=lambda t: (t["狀態"] not in D.OVERDUE, t["狀態"] not in D.DUE_TODAY, t["期限"] or "9999"))
         _todo_table(urgent or todos, "今天沒有待辦。")
+        from . import digests as DG
+        n = DG.pending_count(conn, tid, name)
+        if n:
+            st.info(f"你有 {n} 份資料摘要還是草稿，確認後主管才看得到（「資料摘要」頁）。")
         st.subheader("我的階段漏斗")
         _funnel(D.stage_funnel(conn, tid, owner))
         return
