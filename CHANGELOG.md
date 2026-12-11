@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **11:13** — **客戶報價單 PDF：與 DOCX 同內容，內嵌中文字型** — Claude (`bfd6fc2`)
+  - 異動檔案：`README.md`, `casemgr/documents.py`, `casemgr/workspace.py`, `packages.txt`, `requirements.txt`, `tests/test_step2.py`
 - **11:11** — **寄信節制：上班時間、工作日與每日上限，超出時延後寄送** — Claude (`218d88b`)
   - 異動檔案：`README.md`, `casemgr/db.py`, `casemgr/mailer.py`, `casemgr/reminders.py`, `casemgr/report.py`, `casemgr/workflow.py`, `casemgr/workspace.py`, `tests/test_mail_throttle.py`
 ## 2026-12-10
