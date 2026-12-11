@@ -143,3 +143,57 @@ def test_gemini_errors_become_case_errors(monkeypatch):
     monkeypatch.setattr(AI.urllib.request, "urlopen", fail)
     with pytest.raises(C.CaseError, match="連不到"):
         AI.call_gemini("p", "k")
+
+
+# ---------- AI 輔助：摘要草稿、下一步建議、錄音轉逐字稿 ----------
+from casemgr import ai_assist as AIA
+from casemgr import digests as DG
+
+
+def test_ai_digest_draft_verifies_excerpts(ctx):
+    c, tid = ctx
+    body = "王小姐來信：預計每小時約 80 通，希望 11 月上線，聯絡 0912-345-678。"
+    cid, sid = _case_with_source(c, tid, body)
+    c.execute("UPDATE cases SET owner='業務A' WHERE id=?", (cid,))
+    c.commit()
+    seen = {}
+
+    def caller(prompt, **kw):
+        seen["p"] = prompt
+        return {"summary": "客服委外，每小時約 80 通，11 月上線。", "excerpts": ["預計每小時約 80 通", "預算十萬"]}
+    with pytest.raises(C.CaseError, match="負責業務"):
+        AIA.draft_digest(c, tid, cid, sid, "主管A", "k", caller=caller)
+    did = AIA.draft_digest(c, tid, cid, sid, "業務A", "k", caller=caller)
+    assert "0912" not in seen["p"]
+    [d] = DG.list_digests(c, tid, cid, "業務A")
+    assert d["id"] == did and d["status"] == DG.DRAFT and d["excerpts"] == ["預計每小時約 80 通"]
+    assert DG.list_digests(c, tid, cid, "主管A")[0].get("hidden")       # 草稿主管看不到
+
+
+def test_ai_next_steps_read_only(ctx):
+    c, tid = ctx
+    cid, sid = _case_with_source(c, tid, "想詢價")
+    before = c.execute("SELECT COUNT(*) FROM requirements").fetchone()[0]
+    seen = {}
+
+    def caller(prompt, **kw):
+        seen["p"] = prompt
+        return [{"action": f"步驟{i}", "reason": "理由"} for i in range(5)]
+    steps = AIA.next_steps(c, CFG, tid, cid, D, "業務A", "k", caller=caller)
+    assert [s["action"] for s in steps] == ["步驟0", "步驟1", "步驟2"]
+    assert "缺漏或待確認" in seen["p"] and "wang@jia" not in seen["p"]
+    assert c.execute("SELECT COUNT(*) FROM requirements").fetchone()[0] == before
+
+
+def test_transcribe_checks_type_and_size():
+    with pytest.raises(C.CaseError, match="格式"):
+        AIA.transcribe(b"x", "a.exe", "k", caller=lambda *a, **k: "x")
+    with pytest.raises(C.CaseError, match="過大"):
+        AIA.transcribe(b"x" * (AIA.MAX_AUDIO_BYTES + 1), "a.mp3", "k", caller=lambda *a, **k: "x")
+    got = {}
+
+    def caller(prompt, **kw):
+        got.update(kw)
+        return "[00:01] 業務：您好"
+    assert AIA.transcribe(b"ID3", "a.m4a", "k", caller=caller) == "[00:01] 業務：您好"
+    assert got["as_json"] is False and got["extra_parts"][0]["inline_data"]["mime_type"] == "audio/mp4"

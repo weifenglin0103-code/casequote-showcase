@@ -84,6 +84,9 @@ if IS_SALES:
     WORKSPACE = {sec: {n: v for n, v in pages.items() if n not in MANAGER_ONLY} for sec, pages in WORKSPACE.items()}
     WORKSPACE = {sec: pages for sec, pages in WORKSPACE.items() if pages}
 
+GEMINI_KEY = secret("GEMINI_API_KEY")
+GEMINI_MODEL = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+
 
 def open_page(name):
     st.session_state["workspace_page"] = name
@@ -261,15 +264,32 @@ if page == "案件總覽":
 # ---------- 新增來源 ----------
 elif page == "新增來源":
     fields = CFG.all_fields(tenant["industry"])
+    if GEMINI_KEY:
+        with st.expander("錄音轉逐字稿（AI）", icon=":material/mic:"):
+            st.caption("上傳訪談錄音，AI 轉成逐字稿後填進下方「原文」，請先校對再儲存。錄音內容（含個資）會送到 Gemini，"
+                       "請確認客戶已同意錄音與使用；15 MB 以內，較長的錄音請先剪段。")
+            audio = st.file_uploader("音檔", type=["mp3", "wav", "m4a", "aac", "ogg", "flac"], key="src_audio")
+            if audio is not None and st.button("轉成逐字稿", key="src_transcribe"):
+                from casemgr import ai_assist as AIA
+                with st.spinner("轉逐字稿中，較長的錄音可能要一兩分鐘…"):
+                    try:
+                        st.session_state["src_body"] = AIA.transcribe(audio.getvalue(), audio.name, GEMINI_KEY, GEMINI_MODEL)
+                        st.session_state["src_kind"] = "錄音逐字稿"
+                        st.session_state["src_ref"] = audio.name
+                        C.log_event(conn, TID, None, "AI錄音轉逐字稿", ACTOR, file=audio.name, model=GEMINI_MODEL)
+                        conn.commit()
+                        st.success("已填入下方「原文」，請校對錄音日期、說話者與數字後再儲存。")
+                    except C.CaseError as e:
+                        st.error(str(e))
     with st.form("src"):
         c1, c2, c3 = st.columns(3)
         company = c1.text_input("客戶公司")
         email = c2.text_input("登記信箱（沒有可留空）")
-        kind = c3.selectbox("來源類型", list(C.SOURCE_PRIORITY))
+        kind = c3.selectbox("來源類型", list(C.SOURCE_PRIORITY), key="src_kind")
         c4, c5 = st.columns(2)
         said_on = c4.date_input("發言／來信日期", value=today)
-        ref = c5.text_input("來源編號（例如 M24、檔名）")
-        body = st.text_area("原文")
+        ref = c5.text_input("來源編號（例如 M24、檔名）", key="src_ref")
+        body = st.text_area("原文", key="src_body", height=200)
         st.markdown("**從原文擷取的欄位候選值**（未提及的欄位留空）")
         values = {}
         cols = st.columns(3)
@@ -321,7 +341,21 @@ elif page == "新增來源":
 # ---------- 需求確認與補件 ----------
 elif page == "需求確認與補件":
     case = case_picker("rq")
-    gemini_key = secret("GEMINI_API_KEY")
+    gemini_key = GEMINI_KEY
+    if gemini_key:
+        with st.expander("下一步建議（AI）", icon=":material/lightbulb:"):
+            st.caption("依本案階段、已確認需求、缺漏與待辦給最多 3 條建議，只供參考，不會改任何資料。")
+            if st.button("產生建議", key=f"ai_next_{case['id']}"):
+                from casemgr import ai_assist as AIA
+                with st.spinner("思考中…"):
+                    try:
+                        st.session_state[f"ai_next_out_{case['id']}"] = AIA.next_steps(
+                            conn, CFG, TID, case["id"], today, ACTOR, gemini_key, GEMINI_MODEL)
+                    except C.CaseError as e:
+                        st.error(str(e))
+            for i, x in enumerate(st.session_state.get(f"ai_next_out_{case['id']}", []), 1):
+                st.markdown(f"**{i}. {safe_text(x['action'])}**")
+                st.text(x["reason"])
     if gemini_key:
         with st.expander("AI 擷取建議值（Gemini）", icon=":material/auto_awesome:"):
             st.caption("對本案還沒跑過的來源請 AI 找需求值。只會新增「建議值」，每個值都附逐字原句，仍要你逐欄確認；"
@@ -482,6 +516,15 @@ elif page == "資料摘要":
         if pick:
             with st.expander("原文（只有負責業務看得到）"):
                 st.text((pick["body"] or "")[:5000])
+            if GEMINI_KEY and st.button("用 AI 產生摘要草稿", key=f"ai_dg_{pick['id']}", icon=":material/auto_awesome:",
+                                        help="AI 寫摘要並挑逐字節錄，存成草稿；你確認後主管才看得到。"):
+                from casemgr import ai_assist as AIA
+                with st.spinner("AI 摘要中…"):
+                    try:
+                        AIA.draft_digest(conn, TID, case["id"], pick["id"], ACTOR, GEMINI_KEY, GEMINI_MODEL)
+                        st.rerun()
+                    except C.CaseError as e:
+                        st.error(str(e))
         sk = f"{case['id']}_{pick['id'] if pick else 0}"
         title = st.text_input("標題", key=f"dg_title_{sk}",
                               **keep(f"dg_title_{sk}", "" if pick is None else f"{pick['kind']} {pick['ref'] or ''}".strip()))
