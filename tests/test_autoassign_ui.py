@@ -38,6 +38,8 @@ def app(tmp_path, monkeypatch):
     t = conn.execute("SELECT id FROM tenants WHERE code='lingyue'").fetchone()["id"]
     nx = conn.execute("SELECT id FROM tenants WHERE code='nixi'").fetchone()["id"]
     C.find_or_create_case(conn, t, "暖丘寵物用品有限公司", "liang@nuanqiu.example", date(2026, 10, 5), "x")
+    conn.execute("UPDATE cases SET owner='業務A' WHERE tenant_id=?", (t,))   # 業務登入只看得到自己負責的案件
+    conn.commit()
     C.find_or_create_case(conn, nx, "青禾基金會", "a@qinghe.example", date(2026, 10, 5), "x")
     base = date(2026, 10, 14)
     ingest_file(conn, CFG, t, "筆記_佑廷_1007.txt", "10/7 跟暖丘梁小姐補問\n合約先簽 6 個月".encode(), "業務A", base_date=base)
