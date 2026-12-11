@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **13:11** — **第三批：公司信箱自動收信（IMAP 唯讀）與 AI 擷取建議值（Gemini，原句逐字驗證）** — Claude (`e02c9e6`)
+  - 異動檔案：`README.md`, `casemgr/ai_extract.py`, `casemgr/cases.py`, `casemgr/db.py`, `casemgr/mail_fetch.py`, `casemgr/workspace.py`, `tests/test_mail_ai.py`
 - **13:08** — **側邊欄全站搜尋：案件編號、客戶、別名、信箱、窗口、負責業務** — Claude (`993d43d`)
   - 異動檔案：`casemgr/search.py`, `casemgr/workspace.py`, `tests/test_search.py`
 - **12:54** — **測試：洪水輸入的耗時門檻放寬到 3 秒，避免 CI 主機偶發誤報** — Claude (`9fb5d92`)
