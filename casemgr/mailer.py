@@ -6,6 +6,12 @@
 - test：經 SMTP 實際投遞，但收件與副本一律改寄到 MAIL_TEST_TO 許可測試地址，原收件人寫在信件標頭。
 - live：寄給真正的登記窗口。試辦期間不要使用。
 
+寄送節制（只管 test／live，dryrun 預覽隨時可產生）：
+- MAIL_WORK_HOURS：上班時間，例如 09:00-18:00；非工作日或時段外不寄，記為「延後寄送」。空白＝不限。
+- MAIL_DAILY_LIMIT：每家公司每天最多實際投遞幾封（已寄出＋寄送中＋結果不明）；達上限記為「延後寄送」。0＝不限。
+- MAIL_TZ：判斷上班時間與「今天」的時區，預設 Asia/Taipei。
+延後寄送的信沒有送出，之後重按寄出（或隔天排程重跑）即可再寄。
+
 寄送以「租戶｜案件｜類型｜版本」為唯一鍵：已寄出不重寄；結果不明時停下來等人工核對，避免盲目重寄。
 """
 from __future__ import annotations
@@ -15,10 +21,11 @@ import os
 import smtplib
 import socket
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
+from zoneinfo import ZoneInfo
 
 from .cases import CaseError, log_event
 
@@ -34,6 +41,9 @@ class MailSettings:
     test_to: str = ""
     outbox_dir: str = "data/outbox"
     use_ssl: bool = False
+    work_hours: str = ""       # "09:00-18:00"；空白＝不限
+    daily_limit: int = 0       # 0＝不限
+    tz: str = "Asia/Taipei"
 
     @classmethod
     def from_env(cls) -> "MailSettings":
@@ -42,7 +52,8 @@ class MailSettings:
                    port=int(e.get("SMTP_PORT", "587")), user=e.get("SMTP_USER", ""),
                    password=e.get("SMTP_PASSWORD", ""), sender=e.get("MAIL_FROM", ""),
                    test_to=e.get("MAIL_TEST_TO", ""), outbox_dir=e.get("MAIL_OUTBOX_DIR", "data/outbox"),
-                   use_ssl=e.get("SMTP_SSL", "") == "1")
+                   use_ssl=e.get("SMTP_SSL", "") == "1", work_hours=e.get("MAIL_WORK_HOURS", "").strip(),
+                   daily_limit=int(e.get("MAIL_DAILY_LIMIT", "0") or 0), tz=e.get("MAIL_TZ", "Asia/Taipei"))
 
     def check(self) -> None:
         if self.mode not in ("dryrun", "test", "live"):
@@ -53,6 +64,21 @@ class MailSettings:
             raise CaseError("請設定 SMTP_HOST")
         if self.mode in ("test", "live") and not self.sender:
             raise CaseError("請設定 MAIL_FROM（寄件人地址）")
+        if self.work_hours:
+            self.hours()
+        if self.daily_limit < 0:
+            raise CaseError("MAIL_DAILY_LIMIT 不可小於 0")
+
+    def hours(self) -> Optional[tuple[time, time]]:
+        if not self.work_hours:
+            return None
+        try:
+            a, b = (time.fromisoformat(x.strip()) for x in self.work_hours.split("-"))
+        except ValueError:
+            raise CaseError(f"MAIL_WORK_HOURS 格式應為 09:00-18:00：{self.work_hours}") from None
+        if a >= b:
+            raise CaseError("MAIL_WORK_HOURS 開始時間要早於結束時間")
+        return a, b
 
 
 @dataclass
@@ -67,6 +93,42 @@ class Attachment:
 
 
 PREVIEW = "未寄出（預覽）"
+DEFERRED = "延後寄送"
+COUNTED = ("已寄出", "寄送中", "結果不明")
+
+
+def _local_now(settings: MailSettings, now: Optional[datetime]) -> datetime:
+    tz = ZoneInfo(settings.tz)
+    if now is None:
+        return datetime.now(tz)
+    return now.replace(tzinfo=tz) if now.tzinfo is None else now.astimezone(tz)
+
+
+def sent_today(conn, settings: MailSettings, tenant_id: int, now: Optional[datetime] = None) -> int:
+    """今天（依 MAIL_TZ）這家公司已實際投遞的封數。outbox.at 存的是 UTC。"""
+    local = _local_now(settings, now)
+    start = datetime.combine(local.date(), time(0), local.tzinfo).astimezone(timezone.utc)
+    end = start + timedelta(days=1)
+    fmt = "%Y-%m-%d %H:%M:%S"
+    q = f"SELECT COUNT(*) FROM outbox WHERE tenant_id=? AND status IN ({','.join('?' * len(COUNTED))}) AND at>=? AND at<?"
+    return conn.execute(q, (tenant_id, *COUNTED, start.strftime(fmt), end.strftime(fmt))).fetchone()[0]
+
+
+def defer_reason(conn, settings: MailSettings, tenant_id: int, now: Optional[datetime] = None,
+                 holidays: Iterable[date] = ()) -> Optional[str]:
+    """現在不該實際投遞的原因；可以寄回傳 None。dryrun 一律可以。"""
+    if settings.mode == "dryrun":
+        return None
+    local = _local_now(settings, now)
+    hours = settings.hours()
+    if hours:
+        if local.weekday() >= 5 or local.date() in set(holidays or ()):
+            return f"非工作日（{local:%Y-%m-%d}），上班日再寄"
+        if not (hours[0] <= local.time() < hours[1]):
+            return f"非上班時間（{settings.work_hours}，現在 {local:%H:%M}）"
+    if settings.daily_limit and sent_today(conn, settings, tenant_id, now) >= settings.daily_limit:
+        return f"已達每日寄送上限 {settings.daily_limit} 封"
+    return None
 
 
 class SendUncertain(Exception):
@@ -98,8 +160,9 @@ def _deliver(settings: MailSettings, msg: EmailMessage, recipients: list[str], k
 def send_mail(conn, settings: MailSettings, *, tenant_id: int, case_id: Optional[int], send_type: str,
               doc_version: str, to: list[str], cc: list[str], subject: str, body: str, actor: str,
               attachment: Optional[Attachment] = None,
-              precheck: Optional[Callable[[], list[str]]] = None) -> dict:
-    """回傳 {"status": 已寄出／已寄過／失敗／結果不明／未寄出（預覽）, ...}。"""
+              precheck: Optional[Callable[[], list[str]]] = None, now: Optional[datetime] = None,
+              holidays: Iterable[date] = ()) -> dict:
+    """回傳 {"status": 已寄出／已寄過／失敗／結果不明／未寄出（預覽）／延後寄送, ...}。"""
     settings.check()
     if not to or not all(to):
         raise CaseError("沒有收件地址，不可寄信")
@@ -137,17 +200,25 @@ def send_mail(conn, settings: MailSettings, *, tenant_id: int, case_id: Optional
 
     fields = (tenant_id, case_id, key, send_type, doc_version, ", ".join(to), ", ".join(cc) or None,
               ", ".join(delivered), subject, attachment.sha256 if attachment else None, actor)
+    reason = defer_reason(conn, settings, tenant_id, now, holidays)
+    start_status = DEFERRED if reason else "寄送中"
     if prev is None:
         cur = conn.execute(
             "INSERT INTO outbox (tenant_id, case_id, dedup_key, send_type, doc_version, to_addr, cc_addr,"
-            " delivered_to, subject, attachment_sha256, actor, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'寄送中')", fields)
+            " delivered_to, subject, attachment_sha256, actor, status, error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            fields + (start_status, reason))
         oid = cur.lastrowid
-    else:  # 上次明確失敗或只是預覽，可重寄
+    else:  # 上次明確失敗、只是預覽或延後，可重寄
         oid = prev["id"]
         conn.execute("UPDATE outbox SET to_addr=?, cc_addr=?, delivered_to=?, subject=?, attachment_sha256=?,"
-                     " actor=?, status='寄送中', error=NULL, at=datetime('now') WHERE id=?",
-                     (fields[5], fields[6], fields[7], subject, fields[9], actor, oid))
+                     " actor=?, status=?, error=?, at=datetime('now') WHERE id=?",
+                     (fields[5], fields[6], fields[7], subject, fields[9], actor, start_status, reason, oid))
     conn.commit()
+    if reason:
+        log_event(conn, tenant_id, case_id, f"寄送{send_type}", actor, status=DEFERRED, version=doc_version,
+                  mode=settings.mode, error=reason)
+        conn.commit()
+        return {"status": DEFERRED, "outbox_id": oid, "error": reason, "delivered_to": []}
 
     try:
         _deliver(settings, msg, delivered, key)

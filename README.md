@@ -155,6 +155,11 @@ python scripts/demo_quotes_1014.py         # 需先跑 replay_1014.py；輸出�
 | `SMTP_HOST`、`SMTP_PORT` | SMTP 伺服器，預設埠 587（STARTTLS）；用 465 時另設 `SMTP_SSL=1` |
 | `SMTP_USER`、`SMTP_PASSWORD` | 登入帳密。請只放在本機環境變數，不要寫進程式或 commit |
 | `MAIL_FROM` | 寄件人地址 |
+| `MAIL_WORK_HOURS` | 上班時間，例如 `09:00-18:00`；非工作日（含設定檔假日）或時段外不寄，記為「延後寄送」。空白＝不限 |
+| `MAIL_DAILY_LIMIT` | 每家公司每天最多實際寄出幾封，達上限記為「延後寄送」。`0`＝不限 |
+| `MAIL_TZ` | 判斷上班時間與「今天」的時區，預設 `Asia/Taipei` |
+
+上班時間與每日上限只管 `test`／`live`，dryrun 預覽隨時可產生。延後寄送的信沒有送出：報價維持已核准、補件信不開始算追問期限、到期提醒隔天排程會再寄；之後再按一次寄出即可。
 
 人員名單（核准身分、副本與週報收件信箱）讀 `config/試用客戶設定.xlsx` 的「人員」分頁。
 

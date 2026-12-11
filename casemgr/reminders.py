@@ -18,7 +18,7 @@ from typing import Optional
 from .cases import log_event
 from .config import Config
 from .dashboards import DUE_TODAY, OVERDUE
-from .mailer import MailSettings, send_mail
+from .mailer import DEFERRED, MailSettings, send_mail
 from .report import todo_items
 
 REPEAT_DAYS = 7
@@ -79,7 +79,13 @@ def _line(t: dict) -> str:
     return f"・{t['案號']} {t['客戶']}｜{t['事件']}｜{t['狀態']} {t['期限']}{tag}\n  原因：{t['原因']}\n  下一步：{t['下一步']}"
 
 
-def send_daily(conn, cfg: Config, settings: MailSettings, tenant_id: int, today: date, actor: str = "排程") -> dict:
+def _reached(r: dict) -> bool:
+    """延後或失敗的信沒有送到，不算已提醒，下次排程會再寄。"""
+    return r["status"] not in (DEFERRED, "失敗")
+
+
+def send_daily(conn, cfg: Config, settings: MailSettings, tenant_id: int, today: date, actor: str = "排程",
+               now=None) -> dict:
     """寄出今天的提醒；回傳 {"skipped": 原因} 或 {"owners": n, "items": n, "results": [...]}。"""
     if not is_workday(today, cfg):
         return {"skipped": "非工作日"}
@@ -99,9 +105,10 @@ def send_daily(conn, cfg: Config, settings: MailSettings, tenant_id: int, today:
         body = f"{owner} 您好：\n\n今天（{today}）有 {len(rows)} 件案件需要跟進：\n\n" + "\n".join(_line(t) for t in rows)
         r = send_mail(conn, settings, tenant_id=tenant_id, case_id=None, send_type="到期提醒",
                       doc_version=f"{today}|{email}", to=[email], cc=[], subject=f"{tenant} 今日到期提醒：{len(rows)} 件",
-                      body=body, actor=actor)
+                      body=body, actor=actor, now=now, holidays=cfg.common.holidays or ())
         results.append({"to": owner, **r})
-        sent_keys += [_item_key(t) for t in rows]
+        if _reached(r):
+            sent_keys += [_item_key(t) for t in rows]
     managers = _managers(conn, tenant_id)
     if managers:
         parts = [f"■ {o}：{len(rows)} 件" + ("（名冊查無信箱，未個別通知）" if o in missing else "") + "\n" +
@@ -109,9 +116,11 @@ def send_daily(conn, cfg: Config, settings: MailSettings, tenant_id: int, today:
         body = f"主管您好：\n\n{tenant} 今天（{today}）共有 {len(items)} 件需要跟進，依負責人整理如下：\n\n" + "\n\n".join(parts)
         r = send_mail(conn, settings, tenant_id=tenant_id, case_id=None, send_type="到期提醒彙總",
                       doc_version=str(today), to=managers, cc=[], subject=f"{tenant} 到期提醒彙總：{len(items)} 件",
-                      body=body, actor=actor)
+                      body=body, actor=actor, now=now, holidays=cfg.common.holidays or ())
         results.append({"to": "主管彙總", **r})
-        sent_keys += [_item_key(t) for o in missing for t in by_owner[o]]
-    log_event(conn, tenant_id, None, EVENT_KIND, actor, day=today.isoformat(), items=sorted(set(sent_keys)))
-    conn.commit()
+        if _reached(r):
+            sent_keys += [_item_key(t) for o in missing for t in by_owner[o]]
+    if sent_keys:
+        log_event(conn, tenant_id, None, EVENT_KIND, actor, day=today.isoformat(), items=sorted(set(sent_keys)))
+        conn.commit()
     return {"owners": len(by_owner), "items": len(items), "results": results}
