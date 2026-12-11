@@ -77,6 +77,13 @@ WORKSPACE = {
     },
 }
 
+# 業務只看自己負責的案件；全公司總覽、週報與資料、設定類頁面只給業務主管與總經理
+IS_SALES = me["role"] not in ("業務主管", "總經理")
+MANAGER_ONLY = {"案件總覽", "主管週報", "歷史匯入", "設定管理", "異動紀錄"}
+if IS_SALES:
+    WORKSPACE = {sec: {n: v for n, v in pages.items() if n not in MANAGER_ONLY} for sec, pages in WORKSPACE.items()}
+    WORKSPACE = {sec: pages for sec, pages in WORKSPACE.items() if pages}
+
 
 def open_page(name):
     st.session_state["workspace_page"] = name
@@ -122,6 +129,8 @@ def focus_case(case_id):
 
 
 page = st.session_state.get("workspace_page", "工作台")
+if not any(page in pages for pages in WORKSPACE.values()):
+    page = st.session_state["workspace_page"] = "工作台"
 with st.sidebar:
     st.title("千早數位")
     st.caption("案件與報價管理")
@@ -139,7 +148,7 @@ with st.sidebar:
     found_q = st.text_input("搜尋案件", key="global_search", placeholder="案件編號、客戶、信箱、窗口…",
                             label_visibility="collapsed", icon=":material/search:")
     if found_q:
-        hits = SR.search_cases(conn, TID, found_q)
+        hits = SR.search_cases(conn, TID, found_q, owner=ACTOR if IS_SALES else None)
         if not hits:
             st.caption("找不到符合的案件")
         for h in hits:
@@ -171,7 +180,15 @@ page_heading(page, WORKSPACE[section][page][1], section)
 
 
 def case_picker(key):
-    rows = [dict(r) for r in conn.execute("SELECT * FROM cases WHERE tenant_id=? ORDER BY id DESC", (TID,))]
+    sql, args = "SELECT * FROM cases WHERE tenant_id=?", [TID]
+    if IS_SALES:
+        sql += " AND owner=?"
+        args.append(ACTOR)
+    rows = [dict(r) for r in conn.execute(sql + " ORDER BY id DESC", args)]
+    if not rows and IS_SALES:
+        st.info("目前沒有你負責的案件。新詢價請到「新增來源」登錄；指派給你的案件會出現在這裡。")
+        st.button("登錄一筆新詢價", on_click=open_page, args=("新增來源",), type="primary")
+        st.stop()
     if not rows:
         st.info("此公司尚無案件，請先到「新增來源」建立。")
         st.button("登錄一筆新詢價", on_click=open_page, args=("新增來源",), type="primary")
@@ -272,6 +289,11 @@ elif page == "新增來源":
             if not company.strip():
                 st.error("請填客戶公司"); st.stop()
             m = C.find_or_create_case(conn, TID, company, email, said_on, ACTOR)
+            if IS_SALES and m.created:     # 業務自己登錄的新案，預設由自己負責
+                conn.execute("UPDATE cases SET owner=? WHERE id=? AND owner IS NULL", (ACTOR, m.case_id))
+                conn.commit()
+            elif IS_SALES and not DG.is_owner(conn, TID, m.case_id, ACTOR):
+                st.info("這筆來源歸入了其他業務負責的既有案件，不會出現在你的案件清單；如需接手請找業務主管指派。")
             sid, dup = C.register_source(conn, TID, m.case_id, kind, said_on, body, ref=ref, sender=email,
                                          sent_at=said_on.isoformat(),
                                          suspicious_patterns=CFG.common.suspicious_patterns)
@@ -560,7 +582,8 @@ elif page == "核准與寄送":
     st.caption(f"以 {me['name']}／{me['role']} 身分操作。核准只認登入者在人員名單中的在職角色，且不可核准自己建立的報價。")
     mine = {p["id"] for p in pending_for(conn, TID, me["name"])}
     qs = conn.execute("SELECT q.*, c.case_no, c.company_name FROM quotes q JOIN cases c ON c.id=q.case_id"
-                      " WHERE c.tenant_id=? AND q.status != '作廢' ORDER BY q.id DESC", (TID,)).fetchall()
+                      " WHERE c.tenant_id=? AND q.status != '作廢'" + (" AND c.owner=?" if IS_SALES else "")
+                      + " ORDER BY q.id DESC", (TID, ACTOR) if IS_SALES else (TID,)).fetchall()
     if not qs:
         st.info("目前沒有報價版本。")
     for q in qs:
@@ -869,8 +892,8 @@ elif page == "設定管理":
 
 # ---------- 待辦與期限 ----------
 elif page == "待辦與期限":
-    todo = todo_items(conn, CFG, TID, today)
-    st.caption(f"工作基準日 · {today:%Y/%m/%d}")
+    todo = [t for t in todo_items(conn, CFG, TID, today) if not IS_SALES or t["責任人"] == ACTOR]
+    st.caption(f"工作基準日 · {today:%Y/%m/%d}" + ("｜只顯示你負責的案件" if IS_SALES else ""))
     if todo:
         event_types = sorted({item["事件"] for item in todo})
         event = st.selectbox("待辦類型", event_types, index=None, placeholder="全部待辦")

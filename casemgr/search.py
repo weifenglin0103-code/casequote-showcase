@@ -8,7 +8,8 @@ from .cases import normalize_company
 FIELDS = ("案件編號", "客戶", "別名", "信箱", "窗口", "負責業務")
 
 
-def search_cases(conn, tenant_id: int, query: str, limit: int = 8) -> list[dict]:
+def search_cases(conn, tenant_id: int, query: str, limit: int = 8, owner: str | None = None) -> list[dict]:
+    """owner 有值時只找該業務負責的案件（業務登入時）。"""
     q = (query or "").strip().lower()
     if len(q) < 2 and not q.isdigit():
         return []
@@ -25,6 +26,8 @@ def search_cases(conn, tenant_id: int, query: str, limit: int = 8) -> list[dict]
         aliases.setdefault(r["company_norm"], []).append(r["alias_norm"])
     out = []
     for c in conn.execute("SELECT * FROM cases WHERE tenant_id=? ORDER BY id DESC", (tenant_id,)):
+        if owner is not None and c["owner"] != owner:
+            continue
         hay = {"案件編號": c["case_no"] or "", "客戶": c["company_name"] or "",
                "別名": " ".join(aliases.get(c["company_norm"], [])), "信箱": c["contact_email"] or "",
                "窗口": contacts.get(c["id"], ""), "負責業務": c["owner"] or ""}

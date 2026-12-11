@@ -43,3 +43,9 @@ def test_contact_from_confirmed_requirement(ctx):
     c, tid, a, b = ctx
     C.confirm_field(c, CFG, tid, a, "contact", "王小姐", "業務B")
     assert [r["id"] for r in search_cases(c, tid, "王小姐")] == [a]
+
+
+def test_sales_only_find_own_cases(ctx):
+    c, tid, a, b = ctx
+    assert [r["id"] for r in search_cases(c, tid, "qinghe", owner="業務B")] == [a]
+    assert search_cases(c, tid, "nuanqiu", owner="業務B") == []
