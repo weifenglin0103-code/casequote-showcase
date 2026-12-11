@@ -36,9 +36,17 @@ def _caller(api_key: str, model: str, caller):
 
 # ---------- 摘要草稿 ----------
 
+RECORDING_PROMPT = ("這是業務與客戶的訪談逐字稿。請替業務主管整理分析（500 字內，繁體中文，只寫逐字稿有的內容），"
+                    "分三段：【需求重點】客戶要什麼、數量、時間、預算；【客戶疑慮】客戶擔心或反對的地方；"
+                    "【建議追問】還缺哪些資訊要再問。再挑最多 6 句最關鍵的原文，逐字複製、不可改寫。")
+SUMMARY_PROMPT = ("請替業務主管整理這份客戶資料的重點摘要（300 字內，繁體中文，只寫內文有的事實：客戶要什麼、數量、"
+                  "時間、預算、待確認事項），再挑最多 6 句最關鍵的原文，逐字複製、不可改寫。")
+
+
 def draft_digest(conn, tenant_id: int, case_id: int, source_id: int, actor: str, api_key: str,
-                 model: str = DEFAULT_MODEL, caller: Optional[Callable] = None) -> int:
-    """替一份來源產生摘要草稿（只有負責業務可以），回傳摘要 ID。"""
+                 model: str = DEFAULT_MODEL, caller: Optional[Callable] = None, recording: bool = False) -> int:
+    """替一份來源產生摘要草稿（只有負責業務可以），回傳摘要 ID。recording=True 時產生錄音分析
+    （需求重點、客戶疑慮、建議追問）。"""
     if not DG.is_owner(conn, tenant_id, case_id, actor):
         raise CaseError("只有案件負責業務可以產生摘要")
     src = conn.execute("SELECT * FROM sources WHERE id=? AND tenant_id=? AND case_id=?",
@@ -50,9 +58,7 @@ def draft_digest(conn, tenant_id: int, case_id: int, source_id: int, actor: str,
     body = mask(src["body"] or "")[:12000]
     if len(body.strip()) < 5:
         raise CaseError("來源沒有可讀的文字")
-    prompt = ("請替業務主管整理這份客戶資料的重點摘要（300 字內，繁體中文，只寫內文有的事實：客戶要什麼、數量、"
-              "時間、預算、待確認事項），再挑最多 6 句最關鍵的原文，逐字複製、不可改寫。\n\n內文：\n<<<\n"
-              + body + "\n>>>")
+    prompt = (RECORDING_PROMPT if recording else SUMMARY_PROMPT) + "\n\n內文：\n<<<\n" + body + "\n>>>"
     out = _caller(api_key, model, caller)(prompt, schema=DIGEST_SCHEMA)
     summary = str(out.get("summary") or "").strip()[:DG.MAX_SUMMARY]
     if not summary:
@@ -60,7 +66,8 @@ def draft_digest(conn, tenant_id: int, case_id: int, source_id: int, actor: str,
     norm_body = _norm(body)
     excerpts = [str(x).strip()[:DG.MAX_EXCERPT_LEN] for x in out.get("excerpts") or []
                 if str(x).strip() and _norm(str(x)) in norm_body][:DG.MAX_EXCERPTS]
-    did = DG.add_digest(conn, tenant_id, case_id, actor, f"{src['kind']} {src['ref'] or ''}（AI 草稿）".strip(),
+    label = "AI 錄音分析" if recording else "AI 草稿"
+    did = DG.add_digest(conn, tenant_id, case_id, actor, f"{src['kind']} {src['ref'] or ''}（{label}）".strip(),
                         summary, excerpts, source_id)
     log_event(conn, tenant_id, case_id, "AI摘要草稿", actor, digest_id=did, source_id=source_id, model=model)
     conn.commit()
