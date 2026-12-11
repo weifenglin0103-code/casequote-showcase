@@ -58,11 +58,15 @@ def _schema() -> dict:
         "required": ["field", "value_json", "quote"]}}
 
 
-def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 60) -> list[dict]:
+def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 60,
+                schema: Optional[dict] = None, extra_parts: Optional[list] = None, as_json: bool = True):
+    """呼叫 Gemini。預設回傳依 schema 解析的 JSON；as_json=False 回傳純文字。"""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-               "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
-                                    "responseSchema": _schema()}}
+    config = {"temperature": 0}
+    if as_json:
+        config.update(responseMimeType="application/json", responseSchema=schema or _schema())
+    payload = {"contents": [{"role": "user", "parts": [{"text": prompt}] + list(extra_parts or [])}],
+               "generationConfig": config}
     req = urllib.request.Request(url, json.dumps(payload).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
     try:
@@ -73,11 +77,15 @@ def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: 
     except (urllib.error.URLError, TimeoutError) as e:
         raise CaseError(f"連不到 AI 服務：{type(e).__name__}") from None
     try:
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
+        if not as_json:
+            return text
         items = json.loads(text)
     except (KeyError, IndexError, ValueError):
-        raise CaseError("AI 回傳格式無法解讀，這次沒有新增建議值") from None
-    return items if isinstance(items, list) else []
+        raise CaseError("AI 回傳格式無法解讀，這次沒有新增任何內容") from None
+    if schema is None:
+        return items if isinstance(items, list) else []
+    return items
 
 
 def vet(fields, items: list[dict], masked_body: str) -> tuple[list[dict], list[str]]:
