@@ -80,6 +80,29 @@ def _home(register_open: bool) -> None:
     _go("login")
 
 
+_reader = None
+
+
+def read_cookie() -> Optional[str]:
+    """讀保持登入的 cookie。先看伺服器收到的（本機可用）；Community Cloud 會濾掉 cookie，
+    改由瀏覽器端元件回傳。回傳 None＝元件還沒回報；空字串＝沒有。"""
+    import os
+
+    import streamlit.components.v1 as components
+    global _reader
+    try:
+        tok = st.context.cookies.get(R.COOKIE)
+    except Exception:  # noqa: BLE001
+        tok = None
+    if isinstance(tok, str) and tok:
+        return tok
+    if _reader is None:
+        _reader = components.declare_component(
+            "cq_cookie_reader", path=os.path.join(os.path.dirname(__file__), "cookie_reader"))
+    val = _reader(key="cq_cookie_reader", default=None)
+    return val if isinstance(val, str) else None
+
+
 def set_cookie(token: str, max_age: int) -> None:
     """用一個看不見的元件在瀏覽器寫入（或清掉）保持登入的 cookie。"""
     import streamlit.components.v1 as components

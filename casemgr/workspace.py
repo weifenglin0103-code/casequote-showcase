@@ -43,12 +43,14 @@ tenants = sorted([dict(r) for r in conn.execute("SELECT * FROM tenants") if r["c
 ADMIN_HASH = secret("CASEMGR_ADMIN_PASSWORD_HASH")
 # 所有功能都要登入：只看得到自己公司的資料，所有操作都記在登入者名下（建立者、確認者、核准者）
 from casemgr import remember as R
-if "user" not in st.session_state:          # 重新整理後：用保持登入的 cookie 恢復登入
-    _tok = st.context.cookies.get(R.COOKIE)
-    _u = R.resume(conn, _tok)
-    if _u:
-        st.session_state["user"] = _u
-        st.session_state["_cookie_token"] = _tok
+if "user" not in st.session_state and not st.session_state.get("_cookie_checked"):
+    _tok = login_page.read_cookie()          # 重新整理後：用保持登入的 cookie 恢復登入
+    if _tok is not None:
+        st.session_state["_cookie_checked"] = True
+        _u = R.resume(conn, _tok)
+        if _u:
+            st.session_state["user"] = _u
+            st.session_state["_cookie_token"] = _tok
 me = A.current_user(conn, st.session_state.get("user"))
 tenant = next((t for t in tenants if me and t["id"] == me["tenant_id"]), None)
 if tenant is None:
