@@ -156,6 +156,9 @@ def test_send_quote_once_and_advance(conn, mail):
     assert len(list(Path(mail.outbox_dir).glob("*.eml"))) == 1
     msg = email.message_from_bytes(next(Path(mail.outbox_dir).glob("*.eml")).read_bytes())
     assert msg["To"] == "a@qinghe.example" and msg["Cc"] == "sales-b@test.example"
+    att = [p for p in msg.walk() if p.get_filename()]
+    assert [p.get_filename() for p in att] == [f"{customer_quote_data(conn, CFG, tid, qid)['quote_no']}.pdf"]
+    assert att[0].get_content_type() == "application/pdf" and att[0].get_payload(decode=True).startswith(b"%PDF")
     C.advance_stage(conn, CFG, tid, cid, "範圍確認", "業務B")
 
 

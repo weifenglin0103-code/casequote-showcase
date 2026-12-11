@@ -5,7 +5,7 @@ from datetime import date
 
 from .cases import CaseError, get_case, get_tenant, log_event, record_followup, render_followup_letter
 from .config import Config
-from .documents import build_quote_docx, customer_quote_data
+from .documents import build_quote_pdf, customer_quote_data
 from .mailer import Attachment, MailSettings, mark_outbox_result, send_mail
 from .quotes import get_quote, sendable_problems
 
@@ -30,7 +30,7 @@ def send_quote(conn, cfg: Config, settings: MailSettings, tenant_id: int, quote_
     case = get_case(conn, tenant_id, q["case_id"])
     tenant = get_tenant(conn, tenant_id)
     data = customer_quote_data(conn, cfg, tenant_id, quote_id)
-    att = Attachment(f"{data['quote_no']}.docx", build_quote_docx(data))
+    att = Attachment(f"{data['quote_no']}.pdf", build_quote_pdf(data), "application/pdf")
 
     def precheck():
         problems = sendable_problems(conn, tenant_id, quote_id)

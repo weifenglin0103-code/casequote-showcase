@@ -45,6 +45,7 @@ class Industry:
     pricing_items: tuple = ()                           # ((代碼, 名稱, 公式), ...)
     regression: tuple = ()                              # 已知算例
     scope_items: tuple = ()                             # 範圍項目 {"label","condition","if_true","if_false"}
+    addons: tuple = ()                                  # 加購品項 {"code","label","unit","unit_cost","note"}
     source_file: str = ""
     raw: dict = field(default_factory=dict, compare=False, hash=False)
 
@@ -144,6 +145,21 @@ def industry_from_dict(d: dict, name: str = "設定", lead_codes: set[str] = fro
             raise ValueError(f"{name} 範圍項目「{s['label']}」用到未知代碼：{'、'.join(sorted(unknown))}")
         if s.get("if_true") not in ("包含", "不包含", "") or s.get("if_false") not in ("包含", "不包含", ""):
             raise ValueError(f"{name} 範圍項目「{s['label']}」只能填包含、不包含或空白")
+    addons = []
+    for a in d.get("addons", []):
+        code, label = str(a.get("code") or "").strip(), str(a.get("label") or "").strip()
+        if not re.fullmatch(r"\w+", code) or not label:
+            raise ValueError(f"{name} 加購品項代碼或名稱不合法：{code or label}")
+        if code in all_known or code in {x["code"] for x in addons}:
+            raise ValueError(f"{name} 加購品項代碼重複：{code}")
+        try:
+            cost = Decimal(str(a.get("unit_cost")))
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"{name} 加購品項「{label}」單位成本不是數字：{a.get('unit_cost')}") from exc
+        if cost < 0:
+            raise ValueError(f"{name} 加購品項「{label}」單位成本不可為負數")
+        addons.append({"code": code, "label": label, "unit": str(a.get("unit") or ""), "unit_cost": cost,
+                       "note": str(a.get("note") or "")})
     ind = Industry(
         code=d["code"], name=d["name"],
         followup_workdays=int(d["followup_workdays"]),
@@ -153,7 +169,7 @@ def industry_from_dict(d: dict, name: str = "設定", lead_codes: set[str] = fro
         target_margin=target, min_margin=minimum, fields=fields,
         pending=tuple(d.get("pending", [])),
         params=params, derived=derived, pricing_items=items,
-        regression=tuple(d.get("regression", [])), scope_items=scope,
+        regression=tuple(d.get("regression", [])), scope_items=scope, addons=tuple(addons),
         source_file=d.get("source_file", ""), raw=d,
     )
     from .costing import run_regression

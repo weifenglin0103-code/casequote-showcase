@@ -13,7 +13,7 @@ from casemgr import dashboard_pages, login_page
 from casemgr.config import CONFIG_DIR, load_config, pending_items
 from casemgr.pricing import PricingError, budget_position, calculate_quote, required_approvals
 from casemgr.backup import make_backup
-from casemgr.costing import case_items, case_scope, confirmed_values, item_descriptions
+from casemgr.costing import addon_items, case_items, case_scope, confirmed_values, item_descriptions
 from casemgr.history import FIELDS as HIST_FIELDS, import_history, load_mapping, mark_anomaly_fixed, read_sheet, save_mapping
 from casemgr.extraction import import_candidates
 from casemgr.autoassign import safe_text
@@ -364,13 +364,24 @@ elif page == "報價試算":
     seed = st.session_state.get(seed_key, pd.DataFrame([{"代碼": "item1", "項目": "", "金額": 0}]))
     items = st.data_editor(seed, num_rows="dynamic", use_container_width=True, key=f"items_{case['id']}_{st.session_state.get(seed_key + '_v', 0)}")
     st.caption("自動帶入的金額可以手動修改；任何修改都會在建立報價版本時保存，並需重新核准。")
+    picks = {}
+    if ind.addons:
+        with st.expander(f"加購品項（{len(ind.addons)} 項，依產業設定「加購品項」分頁）", expanded=False):
+            for a in ind.addons:
+                cc1, cc2 = st.columns([3, 1])
+                cc1.markdown(f"**{a['label']}**　單位成本 {a['unit_cost']:,} 元／{a['unit'] or '個'}"
+                             + (f"　<span style='color:gray'>{a['note']}</span>" if a["note"] else ""),
+                             unsafe_allow_html=True)
+                picks[a["code"]] = cc2.number_input("數量", min_value=0, step=1, key=f"addon_{case['id']}_{a['code']}",
+                                                    label_visibility="collapsed")
     c1, c2 = st.columns(2)
     manual = c1.text_input("人工改價（未稅，可留空）")
     budget_v = next((v.confirmed for v in C.field_views(conn, CFG, TID, case["id"])
                      if v.field.code == "budget" and v.status == "已確認"), None)
     budget = c2.text_input("客戶預算（未稅）", value="" if budget_v is None else str(budget_v))
     try:
-        q = calculate_quote([(r["代碼"], r["項目"], r["金額"]) for _, r in items.iterrows()],
+        extra, extra_notes = addon_items(ind, picks)
+        q = calculate_quote([(r["代碼"], r["項目"], r["金額"]) for _, r in items.iterrows()] + extra,
                             ind.mgmt_fee_rate, ind.target_margin, ind.min_margin, CFG.common.tax_rate, manual or None)
         m = st.columns(6)
         for col, (k, v) in zip(m, [("成本", q.cost), ("管理費", q.mgmt_fee), ("未稅建議", q.suggested_ex_tax),
@@ -391,7 +402,7 @@ elif page == "報價試算":
                 save_quote_version(conn, CFG, TID, case["id"], q, today, ACTOR,
                                    [x.strip() for x in inc.splitlines() if x.strip()],
                                    [x.strip() for x in exc.splitlines() if x.strip()],
-                                   st.session_state.get(seed_key + "_notes"))
+                                   {**(st.session_state.get(seed_key + "_notes") or {}), **extra_notes})
                 st.success("已建立，狀態：待送核。請到「核准與寄送」送主管核准。")
             except C.CaseError as e:
                 st.error(str(e))
