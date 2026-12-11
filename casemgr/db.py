@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS sources (
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS ix_sources_fp ON sources(tenant_id, fingerprint);
+CREATE TABLE IF NOT EXISTS login_sessions (
+    token_hash TEXT PRIMARY KEY,               -- 只存 SHA-256，資料庫外洩也拿不到可用的登入憑證
+    staff_id INTEGER NOT NULL REFERENCES staff(id),
+    stamp TEXT NOT NULL,                       -- 發出時密碼雜湊的指紋；改密碼後舊的保持登入全部失效
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    expires_at TEXT NOT NULL,
+    last_seen TEXT
+);
 CREATE TABLE IF NOT EXISTS case_digests (
     id INTEGER PRIMARY KEY,
     tenant_id INTEGER NOT NULL REFERENCES tenants(id),

@@ -42,6 +42,13 @@ tenants = sorted([dict(r) for r in conn.execute("SELECT * FROM tenants") if r["c
                  key=lambda r: _codes.index(r["code"]))
 ADMIN_HASH = secret("CASEMGR_ADMIN_PASSWORD_HASH")
 # 所有功能都要登入：只看得到自己公司的資料，所有操作都記在登入者名下（建立者、確認者、核准者）
+from casemgr import remember as R
+if "user" not in st.session_state:          # 重新整理後：用保持登入的 cookie 恢復登入
+    _tok = st.context.cookies.get(R.COOKIE)
+    _u = R.resume(conn, _tok)
+    if _u:
+        st.session_state["user"] = _u
+        st.session_state["_cookie_token"] = _tok
 me = A.current_user(conn, st.session_state.get("user"))
 tenant = next((t for t in tenants if me and t["id"] == me["tenant_id"]), None)
 if tenant is None:
@@ -50,6 +57,9 @@ if tenant is None:
             del st.session_state[k]
     login_page.render(conn, tenants)
     st.stop()
+if "_set_cookie" in st.session_state:       # 剛登入且勾了保持登入：寫入 cookie
+    st.session_state["_cookie_token"] = st.session_state.pop("_set_cookie")
+    login_page.set_cookie(st.session_state["_cookie_token"], R.DAYS * 86400)
 TID = tenant["id"]
 ACTOR = me["name"]
 n_mine = len(pending_for(conn, TID, me["name"]))
@@ -174,8 +184,10 @@ with st.sidebar:
     if st.button("登出", icon=":material/logout:", type="tertiary"):
         C.log_event(conn, TID, None, "登出", me["name"])
         conn.commit()
+        R.revoke(conn, st.session_state.get("_cookie_token"))
         for key in list(st.session_state):
             del st.session_state[key]
+        st.session_state["_clear_cookie"] = True
         st.rerun()
 
 section = next(group for group, pages in WORKSPACE.items() if page in pages)
