@@ -3,6 +3,10 @@
 此檔案由 GitHub Actions 根據推送至 `main` 的 Git 提交自動產生。
 每筆紀錄包含提交日期與時間（台灣時間，UTC+08:00）、提交者、提交訊息與異動檔案。
 
+## 2026-12-11
+
+- **11:11** — **寄信節制：上班時間、工作日與每日上限，超出時延後寄送** — Claude (`218d88b`)
+  - 異動檔案：`README.md`, `casemgr/db.py`, `casemgr/mailer.py`, `casemgr/reminders.py`, `casemgr/report.py`, `casemgr/workflow.py`, `casemgr/workspace.py`, `tests/test_mail_throttle.py`
 ## 2026-12-10
 
 - **17:02** — **Supabase：帳號憑證表加上明確的拒絕前端存取 policy** — Claude (`0ce43c2`)
