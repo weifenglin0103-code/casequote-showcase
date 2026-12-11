@@ -11,7 +11,7 @@ from casemgr import config_sync, cred_store, db_sync
 from casemgr.auth import apply_account_hashes, registration_enabled
 from casemgr.cases import seed_tenants
 from casemgr.config import CONFIG_DIR, load_config
-from casemgr.db import connect
+from casemgr.db import connect, ensure_schema
 
 
 def config_dir() -> Path:
@@ -50,8 +50,15 @@ def registration_open() -> bool:
     return registration_enabled(secret("CASEMGR_REGISTRATION"))
 
 
-@st.cache_resource
 def get_conn():
+    """共用連線；每次取用都確認資料表是最新的（程式更新後不必重開 App）。"""
+    conn = _open_conn()
+    ensure_schema(conn)
+    return conn
+
+
+@st.cache_resource
+def _open_conn():
     path = os.environ.get("CASEMGR_DB", "data/casemgr.db")
     syncer = db_syncer()
     restored = False

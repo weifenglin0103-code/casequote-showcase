@@ -204,12 +204,30 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _schema_version() -> int:
+    import hashlib
+    raw = (SCHEMA + repr(sorted((t, sorted(c.items())) for t, c in MIGRATIONS.items()))).encode()
+    return int(hashlib.sha256(raw).hexdigest()[:7], 16)
+
+
+def ensure_schema(conn: sqlite3.Connection, force: bool = False) -> bool:
+    """程式更新後補上新資料表與欄位。雲端更新程式碼時不一定重開資料庫連線，所以每次取用連線都要檢查；
+    版本號記在 PRAGMA user_version，相同就直接略過。回傳是否有更新。"""
+    want = _schema_version()
+    if not force and conn.execute("PRAGMA user_version").fetchone()[0] == want:
+        return False
+    conn.executescript(SCHEMA)
+    _migrate(conn)
+    conn.execute(f"PRAGMA user_version = {want}")
+    conn.commit()
+    return True
+
+
 def connect(path: str | Path = "data/casemgr.db") -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    ensure_schema(conn, force=True)     # 開啟時一律完整檢查
     return conn
