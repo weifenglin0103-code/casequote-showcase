@@ -62,7 +62,8 @@ def test_n1_hyphen_flood_import_and_suggest_are_fast(conn, n):
     for name, raw in cases:
         t0 = time.perf_counter()
         r = ingest_file(conn, CFG, t, name, raw, "業務A", base_date=date(2026, 10, 14), text_date=D)
-        assert time.perf_counter() - t0 < 1.0, (name, n)
+        # 防 ReDoS：回溯爆炸會是數十秒以上；CI 主機偶爾慢到 1 秒出頭，門檻放寬到 3 秒避免誤報
+        assert time.perf_counter() - t0 < 3.0, (name, n)
         assert r["結果"], name
     for row in unassigned_sources(conn, t):
         t0 = time.perf_counter()
