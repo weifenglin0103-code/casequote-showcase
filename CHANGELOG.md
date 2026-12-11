@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **14:08** — **示範成交資料：管理後台一鍵載入／移除，讓儀表板展示時有數字** — Claude (`6156e00`)
+  - 異動檔案：`README.md`, `casemgr/demo_data.py`, `casemgr/login_page.py`, `tests/test_demo_data.py`
 - **14:03** — **站內通知與表單草稿：側邊欄顯示待簽核、逾期、今日到期等數量；換頁回來保留未送出的輸入** — Claude (`e1b5c62`)
   - 異動檔案：`casemgr/dashboards.py`, `casemgr/workspace.py`, `tests/test_dashboards.py`
 - **13:34** — **設定檔同步到 Supabase Storage：新增的廠商與產業設定在雲端重啟後自動還原** — Claude (`2eddcd9`)
