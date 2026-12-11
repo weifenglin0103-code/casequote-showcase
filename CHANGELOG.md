@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **15:11** — **業務的工作台、看板、客戶主檔、行事曆固定只看自己負責的案件（拿掉顯示全公司開關）** — Claude (`b198976`)
+  - 異動檔案：`casemgr/dashboard_pages.py`
 - **14:58** — **保持登入：Community Cloud 會濾掉 cookie，改由瀏覽器端元件讀出憑證回傳（本機仍可直接讀）** — Claude (`3dd3a41`)
   - 異動檔案：`casemgr/cookie_reader/index.html`, `casemgr/login_page.py`, `casemgr/workspace.py`
 - **14:52** — **保持登入：cookie 值不是字串時（測試環境）直接略過** — Claude (`dd4100b`)
