@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **14:03** — **站內通知與表單草稿：側邊欄顯示待簽核、逾期、今日到期等數量；換頁回來保留未送出的輸入** — Claude (`e1b5c62`)
+  - 異動檔案：`casemgr/dashboards.py`, `casemgr/workspace.py`, `tests/test_dashboards.py`
 - **13:34** — **設定檔同步到 Supabase Storage：新增的廠商與產業設定在雲端重啟後自動還原** — Claude (`2eddcd9`)
   - 異動檔案：`README.md`, `casemgr/config_sync.py`, `casemgr/runtime.py`, `tests/test_config_sync.py`
 - **13:11** — **第三批：公司信箱自動收信（IMAP 唯讀）與 AI 擷取建議值（Gemini，原句逐字驗證）** — Claude (`e02c9e6`)
