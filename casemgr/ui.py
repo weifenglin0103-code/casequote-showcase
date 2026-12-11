@@ -43,6 +43,14 @@ _STYLES = """
     padding: .25rem .65rem;
 }
 
+/* 按鈕裡面還包一層置中的 div，要一起靠左，才會跟分類標題對齊 */
+[data-testid="stSidebar"] [class*="st-key-nav_"] button > div,
+[data-testid="stSidebar"] [class*="st-key-note_"] button > div,
+[data-testid="stSidebar"] [class*="st-key-hit_"] button > div {
+    justify-content: flex-start;
+    width: 100%;
+}
+
 [data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="tertiary"]:hover {
     background: #edf4f8;
     color: var(--workspace-ink);
