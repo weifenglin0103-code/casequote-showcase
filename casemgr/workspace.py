@@ -82,6 +82,31 @@ def open_page(name):
     st.session_state["workspace_page"] = name
 
 
+def keep(key, default=""):
+    """表單草稿：換頁後回來，還沒送出的輸入會保留（Streamlit 換頁時會清掉元件狀態）。
+    回傳要傳給元件的參數；配合 on_change=remember。"""
+    drafts = st.session_state.setdefault("_drafts", {})
+    if key in st.session_state:
+        drafts[key] = st.session_state[key]
+        return {"on_change": remember, "args": (key,)}
+    if key in drafts:
+        st.session_state[key] = drafts[key]
+        return {"on_change": remember, "args": (key,)}
+    return {"value": default, "on_change": remember, "args": (key,)}
+
+
+def remember(key):
+    st.session_state.setdefault("_drafts", {})[key] = st.session_state.get(key)
+
+
+def forget(*keys):
+    """送出成功後清掉草稿。"""
+    drafts = st.session_state.setdefault("_drafts", {})
+    for k in keys:
+        drafts.pop(k, None)
+        st.session_state.pop(k, None)
+
+
 CASE_PAGES = ("需求確認與補件", "資料摘要", "報價試算")
 PICKER_KEYS = ("rq", "dg", "qt")
 
@@ -103,6 +128,14 @@ with st.sidebar:
     with st.container(border=True):
         st.markdown(f"**{tenant['name']}**")
         st.caption(f"{me['name']} · {me['role']}")
+    _notes = dashboard_pages.D.notifications(conn, CFG, TID, me, CFG.common.base_date or date.today())
+    if _notes:
+        with st.container(border=True):
+            st.caption(f"通知 · {sum(n['count'] for n in _notes)}")
+            _icon = {"error": ":material/error:", "warning": ":material/schedule:", "info": ":material/info:"}
+            for i, n in enumerate(_notes):
+                st.button(f"{n['label']}　{n['count']}", key=f"note_{i}", icon=_icon[n["level"]], type="tertiary",
+                          width="stretch", on_click=open_page, args=(n["page"],))
     found_q = st.text_input("搜尋案件", key="global_search", placeholder="案件編號、客戶、信箱、窗口…",
                             label_visibility="collapsed", icon=":material/search:")
     if found_q:
@@ -299,9 +332,9 @@ elif page == "需求確認與補件":
                                         "約數": "是" if c["approximate"] else "", "原句": c["quote"]}
                                        for c in v.candidates]))
             default = v.confirmed if v.status == "已確認" else v.suggested
-            raw = st.text_input("確認值（JSON 或文字）", value="" if default is None else json.dumps(default, ensure_ascii=False),
-                                key=f"cv_{f.code}")
-            reason = st.text_input("採用理由", key=f"cr_{f.code}")
+            raw = st.text_input("確認值（JSON 或文字）", key=f"cv_{case['id']}_{f.code}",
+                                **keep(f"cv_{case['id']}_{f.code}", "" if default is None else json.dumps(default, ensure_ascii=False)))
+            reason = st.text_input("採用理由", key=f"cr_{case['id']}_{f.code}", **keep(f"cr_{case['id']}_{f.code}"))
             if st.button("確認此欄位", key=f"cb_{f.code}"):
                 try:
                     val = json.loads(raw)
@@ -406,13 +439,15 @@ elif page == "資料摘要":
                     st.markdown(f"> {safe_text(x)}")
                 st.caption(f"{d['confirmed_by']} 確認於 {d['confirmed_at']}")
                 continue
-            summ = st.text_area("摘要", d["summary"], key=f"dgs_{d['id']}", max_chars=DG.MAX_SUMMARY)
-            exc = st.text_area("相關節錄（一行一句，最多 6 句）", "\n".join(d["excerpts"]), key=f"dge_{d['id']}")
+            summ = st.text_area("摘要", key=f"dgs_{d['id']}", max_chars=DG.MAX_SUMMARY, **keep(f"dgs_{d['id']}", d["summary"]))
+            exc = st.text_area("相關節錄（一行一句，最多 6 句）", key=f"dge_{d['id']}",
+                               **keep(f"dge_{d['id']}", "\n".join(d["excerpts"])))
             b1, b2, b3 = st.columns(3)
             for col, label, action in ((b1, "存草稿", "save"), (b2, "確認（主管可看）", "confirm"), (b3, "刪除", "delete")):
                 if col.button(label, key=f"dg{action}_{d['id']}", type="primary" if action == "confirm" else "secondary"):
                     try:
                         DG.update_digest(conn, TID, d["id"], ACTOR, action, summ, exc.splitlines())
+                        forget(f"dgs_{d['id']}", f"dge_{d['id']}")
                         st.rerun()
                     except C.CaseError as e:
                         st.error(str(e))
@@ -425,14 +460,17 @@ elif page == "資料摘要":
         if pick:
             with st.expander("原文（只有負責業務看得到）"):
                 st.text((pick["body"] or "")[:5000])
-        title = st.text_input("標題", value="" if pick is None else f"{pick['kind']} {pick['ref'] or ''}".strip(), key="dg_title")
-        summ = st.text_area("摘要", key="dg_summary", max_chars=DG.MAX_SUMMARY)
+        sk = f"{case['id']}_{pick['id'] if pick else 0}"
+        title = st.text_input("標題", key=f"dg_title_{sk}",
+                              **keep(f"dg_title_{sk}", "" if pick is None else f"{pick['kind']} {pick['ref'] or ''}".strip()))
+        summ = st.text_area("摘要", key=f"dg_summary_{sk}", max_chars=DG.MAX_SUMMARY, **keep(f"dg_summary_{sk}"))
         default_exc = "\n".join(DG.suggested_excerpts(conn, TID, pick["id"])) if pick else ""
-        exc = st.text_area("相關節錄（一行一句，最多 6 句；已帶入此來源擷取到的原句）", default_exc,
-                           key=f"dg_exc_{pick['id'] if pick else 0}")
+        exc = st.text_area("相關節錄（一行一句，最多 6 句；已帶入此來源擷取到的原句）", key=f"dg_exc_{sk}",
+                           **keep(f"dg_exc_{sk}", default_exc))
         if st.button("新增為草稿", type="primary"):
             try:
                 DG.add_digest(conn, TID, case["id"], ACTOR, title, summ, exc.splitlines(), pick["id"] if pick else None)
+                forget(f"dg_title_{sk}", f"dg_summary_{sk}", f"dg_exc_{sk}")
                 st.success("已新增草稿，確認後主管才看得到。")
                 st.rerun()
             except C.CaseError as e:
@@ -496,8 +534,10 @@ elif page == "報價試算":
         if st.session_state.get(seed_key + "_undecided"):
             st.warning("以下範圍項目的條件用到尚未確認的欄位，無法判斷包含與否，請確認需求或手動列入："
                        + "、".join(st.session_state[seed_key + "_undecided"]))
-        inc = c3.text_area("範圍包含（依設定檔「範圍項目」帶入，可加上本案需求單特別講的項目）", key=f"inc_{case['id']}")
-        exc = c4.text_area("範圍不包含（依設定檔「範圍項目」帶入，可加上本案特別講的項目）", key=f"exc_{case['id']}")
+        inc = c3.text_area("範圍包含（依設定檔「範圍項目」帶入，可加上本案需求單特別講的項目）", key=f"inc_{case['id']}",
+                           **keep(f"inc_{case['id']}"))
+        exc = c4.text_area("範圍不包含（依設定檔「範圍項目」帶入，可加上本案特別講的項目）", key=f"exc_{case['id']}",
+                           **keep(f"exc_{case['id']}"))
         if st.button("建立報價版本"):
             try:
                 save_quote_version(conn, CFG, TID, case["id"], q, today, ACTOR,
@@ -538,7 +578,7 @@ elif page == "核准與寄送":
                 if q["id"] not in mine:
                     st.caption("目前不是輪到你簽核" + ("（自己建立的報價需由他人核准）" if q["created_by"] == ACTOR else "") + "。")
                 else:
-                    note = st.text_input("意見（退回必填）", key=f"an{q['id']}")
+                    note = st.text_input("意見（退回必填）", key=f"an{q['id']}", **keep(f"an{q['id']}"))
                     a1, a2 = st.columns(2)
                     for col, dec in ((a1, "核准"), (a2, "退回")):
                         if col.button(dec, key=f"a{dec}{q['id']}"):

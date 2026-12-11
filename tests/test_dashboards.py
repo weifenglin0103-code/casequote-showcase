@@ -120,3 +120,33 @@ def test_customers_group_by_domain_and_alias(conn):
 
 def test_week_range():
     assert D.week_range(date(2026, 10, 14)) == (date(2026, 10, 12), date(2026, 10, 18))
+
+
+def test_notifications_by_role():
+    from casemgr import digests as DG
+    c, tid = _notif_ctx()
+    sales = {"role": "業務", "name": "業務A"}
+    mgr = {"role": "業務主管", "name": "主管A"}
+    gm = {"role": "總經理", "name": "總經理A"}
+    labels = lambda me: {n["label"]: n["count"] for n in D.notifications(c, CFG, tid, me, date(2026, 10, 14))}  # noqa: E731
+    s = labels(sales)
+    assert s.get("逾期") == 1 and s.get("摘要草稿待確認") == 1 and "來源待歸案" not in s
+    m = labels(mgr)
+    assert m.get("逾期") == 1 and m.get("來源待歸案") == 1 and "摘要草稿待確認" not in m
+    assert "來源待歸案" not in labels(gm)
+    assert labels({"role": "業務", "name": "沒案件的人"}) == {}
+
+
+def _notif_ctx():
+    from casemgr import digests as DG
+    from casemgr.db import connect
+    c = connect(":memory:")
+    C.seed_tenants(c, CFG)
+    tid = c.execute("SELECT id FROM tenants WHERE code='lingyue'").fetchone()["id"]
+    cid = C.find_or_create_case(c, tid, "甲公司", "a@jia.example", date(2026, 10, 1), "業務A").case_id
+    c.execute("UPDATE cases SET owner='業務A' WHERE id=?", (cid,))
+    c.commit()
+    C.record_followup(c, CFG, tid, cid, date(2026, 10, 2), "業務A")
+    DG.add_digest(c, tid, cid, "業務A", "t", "x")
+    C.register_source(c, tid, None, "客戶來信", date(2026, 10, 13), "沒歸案的信", ref="M9")
+    return c, tid

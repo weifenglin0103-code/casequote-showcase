@@ -253,3 +253,29 @@ def gantt_rows(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[s
 def week_range(day: date) -> tuple[date, date]:
     start = day - timedelta(days=day.weekday())
     return start, start + timedelta(days=6)
+
+
+def notifications(conn, cfg: Config, tenant_id: int, me: dict, as_of: date) -> list[dict]:
+    """側邊欄站內通知：[{"label", "count", "page", "level"}]，只列數量大於 0 的。
+    業務看自己的；業務主管、總經理看全公司（總經理不看待歸案這類例行工作）。"""
+    from .digests import pending_count
+    from .quotes import pending_for
+
+    role, name = me["role"], me["name"]
+    mine = role not in (ROLE_MANAGER, ROLE_GM)
+    todos = [t for t in todo_items(conn, cfg, tenant_id, as_of) if not mine or t["責任人"] == name]
+    out = [
+        {"label": "待我簽核的報價", "count": len(pending_for(conn, tenant_id, name)), "page": "核准與寄送", "level": "error"},
+        {"label": "逾期", "count": sum(t["狀態"] in OVERDUE for t in todos), "page": "待辦與期限", "level": "error"},
+        {"label": "今天到期", "count": sum(t["狀態"] in DUE_TODAY for t in todos), "page": "待辦與期限", "level": "warning"},
+        {"label": "可疑來信待查核", "count": sum(t["事件"] == "可疑來信" for t in todos), "page": "需求確認與補件",
+         "level": "warning"},
+    ]
+    if mine:
+        out.append({"label": "摘要草稿待確認", "count": pending_count(conn, tenant_id, name), "page": "資料摘要",
+                    "level": "info"})
+    if role == ROLE_MANAGER:
+        n = conn.execute("SELECT COUNT(*) FROM sources WHERE tenant_id=? AND case_id IS NULL AND duplicate_of IS NULL",
+                         (tenant_id,)).fetchone()[0]
+        out.append({"label": "來源待歸案", "count": n, "page": "素材匯入", "level": "info"})
+    return [n for n in out if n["count"]]
