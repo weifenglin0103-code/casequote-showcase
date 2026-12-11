@@ -50,3 +50,21 @@ def test_other_tenant_untouched():
     DD.load_demo(c, tid, AS_OF)
     DD.remove_demo(c, tid)
     assert len(DD.demo_case_ids(c, other)) == 14
+
+
+def test_requirements_filled_except_early_stage():
+    real_cfg = load_config()
+    c = connect(":memory:")
+    C.seed_tenants(c, real_cfg)
+    for code in ("LY", "NX", "MQ"):
+        tid = c.execute("SELECT id FROM tenants WHERE code=?", (code,)).fetchone()["id"]
+        DD.load_demo(c, tid, AS_OF, real_cfg)
+        for cid, stage in c.execute("SELECT id, stage FROM cases WHERE tenant_id=?", (tid,)).fetchall():
+            missing = C.missing_items(c, real_cfg, tid, cid)
+            if stage == "可行性評估":
+                assert 1 <= len(missing) <= 3, (code, missing)
+            else:
+                assert missing == [], (code, stage, missing)
+            for v in C.field_views(c, real_cfg, tid, cid):       # 值都符合欄位型別與選項
+                if v.status == "已確認":
+                    C._validate_value(v.field, v.confirmed)

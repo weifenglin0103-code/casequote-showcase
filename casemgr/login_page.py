@@ -286,7 +286,7 @@ def _demo_panel(conn, cfg) -> None:
         as_of = cfg.common.base_date or date.today()
         c1, c2 = st.columns(2)
         if c1.button("載入（已載入的會重建）", key="demo_load", disabled=not pick):
-            done = [f"{rows[c]['name']} 簽約 {DD.load_demo(conn, rows[c]['id'], as_of)['簽約']} 件" for c in pick]
+            done = [f"{rows[c]['name']} 簽約 {DD.load_demo(conn, rows[c]['id'], as_of, cfg)['簽約']} 件" for c in pick]
             st.session_state[_FLASH] = "已載入示範資料：" + "、".join(done)
             st.rerun()
         if c2.button("全部移除", key="demo_remove", disabled=not pick):
