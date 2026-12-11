@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **14:52** — **保持登入：cookie 值不是字串時（測試環境）直接略過** — Claude (`dd4100b`)
+  - 異動檔案：`casemgr/remember.py`
 - **14:51** — **保持登入 7 天：重新整理不必重新登入（cookie 憑證只存雜湊；過期、登出、改密碼、停用即失效）** — Claude (`ecbafaa`)
   - 異動檔案：`casemgr/db.py`, `casemgr/login_page.py`, `casemgr/remember.py`, `casemgr/workspace.py`, `tests/test_remember.py`
 - **14:47** — **示範資料補上需求欄位：提案以後的案件填齊必填，可行性評估留 1～3 個缺漏** — Claude (`e06d5ad`)
