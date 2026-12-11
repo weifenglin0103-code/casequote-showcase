@@ -7,6 +7,7 @@ import streamlit as st
 
 from . import auth as A
 from . import invites as I
+from . import remember as R
 from .cases import CaseError
 from .runtime import registration_open, save_staff
 
@@ -50,6 +51,8 @@ def _go(view: str) -> None:
 def render(conn, tenants: list[dict]) -> None:
     """企業員工登入與申請：一張卡片，左側品牌、右側表單。"""
     view = st.session_state.get(_VIEW, "login")
+    if st.session_state.pop("_clear_cookie", False):      # 剛登出：清掉這台裝置的保持登入
+        set_cookie("", 0)
     st.markdown(_ENTRY_STYLE, unsafe_allow_html=True)
     with st.container(key="auth_entry"):
         flash = st.session_state.pop(_FLASH, None)
@@ -77,6 +80,18 @@ def _home(register_open: bool) -> None:
     _go("login")
 
 
+def set_cookie(token: str, max_age: int) -> None:
+    """用一個看不見的元件在瀏覽器寫入（或清掉）保持登入的 cookie。"""
+    import streamlit.components.v1 as components
+    components.html(f"<script>parent.document.cookie = '{R.COOKIE}={token}; path=/; max-age={max_age}; "
+                    "samesite=strict; secure';</script>", height=0)
+
+
+def _remember(conn, user: dict, keep: bool) -> None:
+    if keep:
+        st.session_state["_set_cookie"] = R.issue(conn, user["id"])
+
+
 def _login(conn, tenants: list[dict], register_open: bool) -> None:
     st.header("登入")
     st.caption("請輸入公司信箱與密碼。首次使用或忘記密碼，請向管理者或業務主管索取邀請碼，"
@@ -84,12 +99,14 @@ def _login(conn, tenants: list[dict], register_open: bool) -> None:
     with st.form("login", border=False):
         username = st.text_input("公司信箱或帳號")
         password = st.text_input("密碼", type="password")
+        keep = st.checkbox(f"保持登入 {R.DAYS} 天（公用電腦請勿勾選）", value=True)
         submitted = st.form_submit_button("登入", type="primary", use_container_width=True)
     if submitted:
         try:
             user = A.authenticate(conn, I.login_name(conn, username), password)
             if user["tenant_id"] not in {t["id"] for t in tenants}:
                 raise CaseError("此帳號所屬的公司已不在試用名單，請洽系統管理者。")
+            _remember(conn, user, keep)
             st.session_state["user"] = user
             st.session_state.pop("admin", None)
             st.rerun()
@@ -119,6 +136,7 @@ def _invite(conn, tenants: list[dict]) -> None:
             warn = save_staff(conn, user["id"])
             if warn:
                 st.session_state[_FLASH] = warn
+            _remember(conn, user, True)
             st.session_state["user"] = user
             st.session_state.pop("admin", None)
             st.rerun()
