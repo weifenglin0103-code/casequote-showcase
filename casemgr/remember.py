@@ -45,7 +45,7 @@ def issue(conn, staff_id: int, days: int = DAYS, now: Optional[datetime] = None)
 
 def resume(conn, token: Optional[str], now: Optional[datetime] = None) -> Optional[dict]:
     """有效就回傳登入身分（同 auth.authenticate 的格式），否則 None 並刪掉無效憑證。"""
-    if not token or len(token) > 200:
+    if not isinstance(token, str) or not token or len(token) > 200:
         return None
     now = now or _now()
     s = conn.execute("SELECT * FROM login_sessions WHERE token_hash=?", (_h(token),)).fetchone()
@@ -63,7 +63,7 @@ def resume(conn, token: Optional[str], now: Optional[datetime] = None) -> Option
 
 
 def revoke(conn, token: Optional[str]) -> None:
-    if token:
+    if isinstance(token, str) and token:
         conn.execute("DELETE FROM login_sessions WHERE token_hash=?", (_h(token),))
         conn.commit()
 
