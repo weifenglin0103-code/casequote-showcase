@@ -105,13 +105,17 @@ def parse_industry_xlsx(content: bytes, filename: str = "") -> dict:
     scope = [{"label": _s(r.get("項目")), "condition": _s(r.get("條件")) or "1",
               "if_true": _s(r.get("條件成立時")), "if_false": _s(r.get("條件不成立時"))}
              for r in _table(wb, "範圍項目", "項目") if _s(r.get("項目"))]
+    addons = [{"code": _s(r.get("品項代碼")), "label": _s(r.get("品項名稱")), "unit": _s(r.get("單位")),
+               "unit_cost": _s(r.get("單位成本")), "note": _s(r.get("說明"))}
+              for r in (_table(wb, "加購品項", "品項代碼") if "加購品項" in wb.sheetnames else [])
+              if _s(r.get("品項代碼"))]          # 選用分頁：沒有就不提供加購
     reminders = {_s(r.get("代碼")): r.get("數值") for r in _table(wb, "提醒設定", "代碼")}
     missing = [k for k in REMINDERS if reminders.get(k) in (None, "")]
     if missing:
         raise ValueError("提醒設定缺少：" + "、".join(missing))
 
     return {"code": name, "name": name, "source_file": Path(filename).name, "fields": fields, "pricing": pricing,
-            "params": params, "derived": derived, "pricing_items": items, "scope_items": scope,
+            "params": params, "derived": derived, "pricing_items": items, "scope_items": scope, "addons": addons,
             **{k: int(reminders[k]) for k in REMINDERS}}
 
 

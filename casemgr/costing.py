@@ -143,3 +143,26 @@ def case_scope(conn, cfg, tenant_id: int, case_id: int) -> tuple[list[str], list
     from .cases import get_tenant
     ind = cfg.industries[get_tenant(conn, tenant_id)["industry"]]
     return compute_scope(ind, confirmed_values(conn, cfg, tenant_id, case_id))
+
+
+def addon_items(ind, picks: Mapping[str, Any]) -> tuple[list[tuple[str, str, Decimal]], dict[str, str]]:
+    """加購品項：picks 為 {品項代碼: 數量}，數量 0 或空白略過。
+    金額＝數量×單位成本（四捨五入到元），與其他計價項目一起算管理費與毛利。回傳（計價項目, 數量說明）。"""
+    catalog = {a["code"]: a for a in ind.addons}
+    items, notes = [], {}
+    for code, qty in picks.items():
+        if qty in (None, "", 0):
+            continue
+        if code not in catalog:
+            raise PricingError(f"設定檔沒有這個加購品項：{code}")
+        try:
+            n = Decimal(str(qty))
+        except Exception as exc:  # noqa: BLE001
+            raise PricingError(f"加購數量不是數字：{qty}") from exc
+        if n <= 0:
+            raise PricingError(f"加購數量必須大於 0：{catalog[code]['label']}")
+        a = catalog[code]
+        key = f"addon_{code}"
+        items.append((key, f"加購：{a['label']}", to_yuan(n * a["unit_cost"])))
+        notes[key] = f"數量 {_fmt(n, a['unit'])}"
+    return items, notes
