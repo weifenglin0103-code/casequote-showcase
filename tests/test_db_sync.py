@@ -64,3 +64,18 @@ def test_restore_skips_when_no_backup_or_not_sqlite(tmp_path):
     except ValueError:
         pass
     assert not (tmp_path / "x.db").exists()
+
+
+def test_ensure_schema_upgrades_old_connection(tmp_path):
+    """模擬雲端更新程式碼但沿用舊連線：舊資料庫缺新資料表時，取用連線就會補上。"""
+    import sqlite3
+    from casemgr.db import connect, ensure_schema
+    p = tmp_path / "old.db"
+    conn = connect(p)
+    conn.execute("DROP TABLE case_digests")
+    conn.execute("PRAGMA user_version = 1")
+    conn.commit()
+    assert ensure_schema(conn) is True
+    conn.execute("SELECT COUNT(*) FROM case_digests")
+    assert ensure_schema(conn) is False
+    assert "extractor" in {r[1] for r in conn.execute("PRAGMA table_info(candidates)")}
