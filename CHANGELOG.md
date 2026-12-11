@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **11:18** — **加購品項（產業設定選用分頁）；報價信改附 PDF** — Claude (`09d4f56`)
+  - 異動檔案：`README.md`, `casemgr/config.py`, `casemgr/costing.py`, `casemgr/workflow.py`, `casemgr/workspace.py`, `casemgr/xlsx_config.py`, `config/industries/產業設定_活動製作.xlsx`, `tests/test_addons.py`, `tests/test_step2.py`
 - **11:13** — **客戶報價單 PDF：與 DOCX 同內容，內嵌中文字型** — Claude (`bfd6fc2`)
   - 異動檔案：`README.md`, `casemgr/documents.py`, `casemgr/workspace.py`, `packages.txt`, `requirements.txt`, `tests/test_step2.py`
 - **11:11** — **寄信節制：上班時間、工作日與每日上限，超出時延後寄送** — Claude (`218d88b`)
