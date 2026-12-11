@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **14:38** — **錄音轉逐字稿儲存後自動產生錄音分析草稿（需求重點、客戶疑慮、建議追問）** — Claude (`bcb8090`)
+  - 異動檔案：`casemgr/ai_assist.py`, `casemgr/workspace.py`, `tests/test_mail_ai.py`
 - **14:35** — **AI 輔助：摘要草稿（節錄逐字驗證）、下一步建議（唯讀）、錄音轉逐字稿（校對後才存）** — Claude (`e4c9d6a`)
   - 異動檔案：`README.md`, `casemgr/ai_assist.py`, `casemgr/ai_extract.py`, `casemgr/workspace.py`, `tests/test_mail_ai.py`
 - **14:31** — **業務只看自己負責的案件：隱藏案件總覽、主管週報、歷史匯入、設定管理、異動紀錄；案件選單、搜尋、報價與待辦只列自己的；業務登錄的新案預設由自己負責** — Claude (`317f0b7`)
