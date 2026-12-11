@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **12:54** — **測試：洪水輸入的耗時門檻放寬到 3 秒，避免 CI 主機偶發誤報** — Claude (`9fb5d92`)
+  - 異動檔案：`tests/test_autoassign_round3.py`
 - **12:52** — **資料摘要確認與分級：主管只看負責業務確認過的摘要** — Claude (`260b014`)
   - 異動檔案：`README.md`, `casemgr/dashboard_pages.py`, `casemgr/db.py`, `casemgr/digests.py`, `casemgr/workspace.py`, `tests/test_digests.py`
 - **11:18** — **加購品項（產業設定選用分頁）；報價信改附 PDF** — Claude (`09d4f56`)
