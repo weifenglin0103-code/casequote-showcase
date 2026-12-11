@@ -189,6 +189,7 @@ MIGRATIONS = {
               "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
     "sources": {"suspicious": "INTEGER NOT NULL DEFAULT 0", "suspicious_reason": "TEXT",
                 "sender": "TEXT"},   # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
+    "candidates": {"extractor": "TEXT"},   # 'AI'＝AI 建議值；空白＝規則或人工登錄
 }
 
 

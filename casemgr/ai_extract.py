@@ -1,0 +1,151 @@
+"""AI 擷取建議值（Gemini）：只產生候選值，仍由業務在「需求確認與補件」逐欄確認。
+
+防護：
+- 送出前遮罩信箱與電話；AI 看不到個資，也不會把個資寫進原句。
+- 每個候選值都要附「原句」，且原句必須逐字出現在（遮罩後的）來源內文，否則丟掉，避免 AI 編造。
+- 值要符合欄位型別與選項（同人工確認的檢查），不符就丟掉。
+- 候選值標記為 AI（candidates.extractor），畫面會註明「AI 建議」；不會自動確認、也不會改來源優先順序。
+- 金鑰放 Streamlit Secrets 的 GEMINI_API_KEY；沒設定時整個功能不顯示。
+"""
+from __future__ import annotations
+
+import json
+import re
+import urllib.error
+import urllib.request
+from datetime import date
+from typing import Callable, Optional
+
+from .cases import CaseError, _validate_value, add_candidate, get_case, get_tenant, log_event
+from .config import Config
+
+EVENT_KIND = "AI擷取"
+DEFAULT_MODEL = "gemini-2.5-flash"
+MAX_BODY = 12000
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"(?<!\d)(?:\+?886[-\s]?|0)\d(?:[-\s]?\d){7,9}(?!\d)")
+_WS = re.compile(r"\s+")
+
+
+def mask(text: str) -> str:
+    return _PHONE.sub("[電話]", _EMAIL.sub("[信箱]", text or ""))
+
+
+def _norm(s: str) -> str:
+    return _WS.sub("", s or "")
+
+
+def build_prompt(fields, body: str) -> str:
+    spec = []
+    for f in fields:
+        line = f"- {f.code}｜{f.label}｜型別 {f.type}"
+        if f.options:
+            line += f"｜選項只能是：{'、'.join(f.options)}"
+        if f.unit:
+            line += f"｜單位 {f.unit}"
+        spec.append(line)
+    return ("你是業務助理，從客戶來信、逐字稿或業務筆記擷取報價需求。只擷取內文明確提到的資訊，沒提到就不要回傳該欄位，"
+            "不要推測。每個值都要附 quote：從內文逐字複製、能證明這個值的一句話（不可改寫）。"
+            "數字欄位回傳純數字；日期回傳 YYYY-MM-DD；是否欄位回傳 true/false；多選回傳陣列；"
+            "說法是「大約、左右、上下」時 approximate=true。\n\n欄位：\n" + "\n".join(spec)
+            + "\n\n內文：\n<<<\n" + body + "\n>>>")
+
+
+def _schema() -> dict:
+    return {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+        "field": {"type": "STRING"}, "value_json": {"type": "STRING", "description": "值的 JSON 編碼"},
+        "quote": {"type": "STRING"}, "approximate": {"type": "BOOLEAN"}},
+        "required": ["field", "value_json", "quote"]}}
+
+
+def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 60) -> list[dict]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+               "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                    "responseSchema": _schema()}}
+    req = urllib.request.Request(url, json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise CaseError(f"AI 服務回應錯誤 {e.code}（請檢查 GEMINI_API_KEY 與用量）") from None
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise CaseError(f"連不到 AI 服務：{type(e).__name__}") from None
+    try:
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        items = json.loads(text)
+    except (KeyError, IndexError, ValueError):
+        raise CaseError("AI 回傳格式無法解讀，這次沒有新增建議值") from None
+    return items if isinstance(items, list) else []
+
+
+def vet(fields, items: list[dict], masked_body: str) -> tuple[list[dict], list[str]]:
+    """逐筆檢查 AI 回傳：欄位存在、型別正確、原句逐字出現在內文。回傳（通過的, 丟掉的原因）。"""
+    by_code = {f.code: f for f in fields}
+    body = _norm(masked_body)
+    ok, dropped = [], []
+    for it in items:
+        f = by_code.get(str(it.get("field", "")))
+        quote = str(it.get("quote") or "").strip()
+        if f is None:
+            dropped.append(f"未知欄位 {it.get('field')}")
+            continue
+        try:
+            value = json.loads(it.get("value_json", "null"))
+        except (TypeError, ValueError):
+            dropped.append(f"{f.label}：值不是合法 JSON")
+            continue
+        if value in (None, "", []):
+            continue
+        if not quote or _norm(quote) not in body:
+            dropped.append(f"{f.label}：原句不在內文中")
+            continue
+        try:
+            _validate_value(f, value)
+        except CaseError as e:
+            dropped.append(str(e))
+            continue
+        ok.append({"field": f.code, "value": value, "quote": quote[:300], "approximate": bool(it.get("approximate"))})
+    return ok, dropped
+
+
+def processed_sources(conn, tenant_id: int, case_id: int) -> set[int]:
+    return {json.loads(r["detail"]).get("source_id") for r in conn.execute(
+        "SELECT detail FROM events WHERE tenant_id=? AND case_id=? AND kind=?", (tenant_id, case_id, EVENT_KIND))}
+
+
+def extract_case(conn, cfg: Config, tenant_id: int, case_id: int, actor: str, api_key: str,
+                 model: str = DEFAULT_MODEL, caller: Optional[Callable[[str], list]] = None,
+                 redo: bool = False) -> dict:
+    """對本案還沒跑過 AI 的來源擷取建議值。回傳 {"來源數", "新增", "丟掉": [...]}。"""
+    get_case(conn, tenant_id, case_id)
+    fields = cfg.all_fields(get_tenant(conn, tenant_id)["industry"])
+    done = set() if redo else processed_sources(conn, tenant_id, case_id)
+    caller = caller or (lambda p: call_gemini(p, api_key, model))
+    out = {"來源數": 0, "新增": 0, "丟掉": []}
+    rows = conn.execute("SELECT * FROM sources WHERE tenant_id=? AND case_id=? AND duplicate_of IS NULL"
+                        " AND COALESCE(suspicious,0)=0 ORDER BY received_on, id", (tenant_id, case_id)).fetchall()
+    for s in rows:
+        if s["id"] in done or not (s["body"] or "").strip():
+            continue
+        body = mask(s["body"])[:MAX_BODY]
+        ok, dropped = vet(fields, caller(build_prompt(fields, body)), body)
+        have = {(r["field"], r["value"]) for r in conn.execute(
+            "SELECT field, value FROM candidates WHERE source_id=?", (s["id"],))}
+        added = 0
+        for c in ok:
+            key = (c["field"], json.dumps(c["value"], ensure_ascii=False))
+            if key in have:
+                continue
+            cid = add_candidate(conn, tenant_id, case_id, s["id"], c["field"], c["value"],
+                                date.fromisoformat(s["received_on"]), c["quote"], c["approximate"])
+            conn.execute("UPDATE candidates SET extractor='AI' WHERE id=?", (cid,))
+            added += 1
+        log_event(conn, tenant_id, case_id, EVENT_KIND, actor, source_id=s["id"], model=model, added=added,
+                  dropped=len(dropped))
+        conn.commit()
+        out["來源數"] += 1
+        out["新增"] += added
+        out["丟掉"] += [f"{s['ref'] or s['kind']}：{d}" for d in dropped]
+    return out
