@@ -5,6 +5,8 @@
 
 ## 2026-12-11
 
+- **13:08** — **側邊欄全站搜尋：案件編號、客戶、別名、信箱、窗口、負責業務** — Claude (`993d43d`)
+  - 異動檔案：`casemgr/search.py`, `casemgr/workspace.py`, `tests/test_search.py`
 - **12:54** — **測試：洪水輸入的耗時門檻放寬到 3 秒，避免 CI 主機偶發誤報** — Claude (`9fb5d92`)
   - 異動檔案：`tests/test_autoassign_round3.py`
 - **12:52** — **資料摘要確認與分級：主管只看負責業務確認過的摘要** — Claude (`260b014`)
