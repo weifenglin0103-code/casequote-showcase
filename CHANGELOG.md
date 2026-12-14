@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:30** — **案件附件：負責業務上傳／下載／刪除，存 Supabase Storage（本機存資料夾），可轉成文字來源；主管只看清單** — Claude (`2d7f451`)
+  - 異動檔案：`README.md`, `casemgr/attachments.py`, `casemgr/db.py`, `casemgr/db_sync.py`, `casemgr/runtime.py`, `casemgr/workspace.py`, `tests/test_attachments.py`
 - **09:26** — **客戶報價單 Excel 匯出：與 PDF／DOCX 同內容，只含對外欄位，金額為數字** — Claude (`a92fec9`)
   - 異動檔案：`README.md`, `casemgr/documents.py`, `casemgr/workspace.py`, `tests/test_step2.py`
 - **09:06** — **錄音轉逐字稿前須勾選受訪者同意；資料摘要草稿超過 2 天未確認列入待辦並寄到期提醒給負責業務** — Claude (`8e52dd9`)
