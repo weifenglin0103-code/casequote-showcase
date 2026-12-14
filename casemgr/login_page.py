@@ -222,29 +222,62 @@ def admin_gate(conn, admin_hash: Optional[str], *, session_key: str = "admin") -
                 "把結果寫進 .streamlit/secrets.toml。")
         return False
     with st.form(f"admin_login_{session_key}", border=False):
+        account = st.text_input("管理者帳號（信箱）", placeholder="主管理者留空",
+                                help="主管理者（密碼在 Secrets）留空；其他管理者填自己的信箱")
         password = st.text_input("管理者密碼", type="password")
         submitted = st.form_submit_button("驗證管理者", type="primary", use_container_width=True)
     if submitted:
+        from . import admins as AD
         try:
-            if A.verify_admin(conn, password, admin_hash):
-                st.session_state[session_key] = True
-                st.rerun()
-            st.error("管理者密碼不正確")
+            st.session_state["admin_who"] = AD.login(conn, account, password, admin_hash)
+            st.session_state[session_key] = True
+            st.rerun()
         except CaseError as e:
             st.error(str(e))
     return False
+
+
+def _admin_actor() -> dict:
+    """目前登入的管理者（主管理者或其他管理者）。"""
+    return st.session_state.get("admin_who") or {"name": A.ADMIN_NAME, "primary": True}
+
+
+def _admin_setup(conn) -> None:
+    """其他管理者第一次用設定碼設定密碼。"""
+    from . import admins as AD
+    with st.expander("首次設定密碼：使用設定碼"):
+        with st.form("admin_setup", border=False):
+            email = st.text_input("信箱")
+            code = st.text_input("設定碼", placeholder="XXXX-XXXX-XXXX")
+            pw = st.text_input("新密碼", type="password")
+            pw2 = st.text_input("再輸入一次", type="password")
+            go = st.form_submit_button("設定密碼")
+        if go:
+            if pw != pw2:
+                st.error("兩次輸入的密碼不一樣")
+            else:
+                try:
+                    AD.setup_password(conn, email, code, pw)
+                    st.success("已設定密碼，請用信箱與新密碼登入。")
+                except CaseError as e:
+                    st.error(str(e))
 
 
 def render_admin(conn, admin_hash: Optional[str]) -> None:
     """管理入口使用獨立的驗證狀態。"""
     st.markdown(_ENTRY_STYLE, unsafe_allow_html=True)
     with st.container(key="auth_entry"):
+        from . import admins as AD
+        if st.session_state.get(_ADMIN_SESSION) and not AD.still_active(conn, _admin_actor()):
+            st.session_state.pop(_ADMIN_SESSION, None)
+            st.session_state.pop("admin_who", None)
         if st.session_state.get(_ADMIN_SESSION):
             with st.container(key="auth_console"):
                 title, actions = st.columns([4, 1], vertical_alignment="center")
                 title.title("員工帳號管理")
                 if actions.button("登出管理者", width="stretch"):
                     st.session_state.pop(_ADMIN_SESSION, None)
+                    st.session_state.pop("admin_who", None)
                     st.rerun()
                 _account_list(conn)
         else:
@@ -252,6 +285,7 @@ def render_admin(conn, admin_hash: Optional[str]) -> None:
                 st.caption("千早數位集團")
                 st.title("管理者登入")
                 admin_gate(conn, admin_hash, session_key=_ADMIN_SESSION)
+                _admin_setup(conn)
 
 
 def _account_list(conn) -> None:
@@ -259,11 +293,11 @@ def _account_list(conn) -> None:
     active = A.list_accounts(conn, A.ACTIVE)
     if st.session_state.get("admin_sync_warn"):
         st.warning(st.session_state.pop("admin_sync_warn"))
-    invites, requests, accounts, companies, status = st.tabs(
-        ["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態"])
+    invites, requests, accounts, companies, status, admins_tab = st.tabs(
+        ["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "管理者"])
     with invites:
         from .invite_ui import invite_panel
-        invite_panel(conn, {"admin": True, "name": A.ADMIN_NAME}, key="admin_inv")
+        invite_panel(conn, {"admin": True, "name": _admin_actor()["name"]}, key="admin_inv")
     with requests:
         if pending:
             st.info("開通前請向員工本人確認申請。開通後即取得名單上的職務權限。")
@@ -294,6 +328,45 @@ def _account_list(conn) -> None:
         _company_admin(conn)
     with status:
         _system_status(conn)
+    with admins_tab:
+        _admins_panel(conn)
+
+
+def _admins_panel(conn) -> None:
+    """新增、撤銷其他管理者（只有主管理者能操作）。"""
+    import pandas as pd
+
+    from . import admins as AD
+    me = _admin_actor()
+    st.caption("主管理者的密碼在 Secrets（CASEMGR_ADMIN_PASSWORD_HASH），登入時帳號留空。其他管理者由主管理者新增："
+               "產生的設定碼只顯示一次，請當面或電話交給本人，7 天內到登入頁「首次設定密碼」設定自己的密碼。")
+    rows = AD.listing(conn)
+    if rows:
+        st.dataframe(pd.DataFrame(rows).drop(columns=["id"]), hide_index=True, width="stretch")
+    else:
+        st.caption("目前只有主管理者。")
+    if not me.get("primary"):
+        st.info("你是一般管理者，可以使用其他分頁；新增或撤銷管理者只有主管理者能做。")
+        return
+    with st.form("admin_add", border=False):
+        c1, c2 = st.columns(2)
+        name = c1.text_input("姓名")
+        email = c2.text_input("信箱（登入帳號）")
+        go = st.form_submit_button("新增並產生設定碼", type="primary")
+    if go:
+        try:
+            code, exp = AD.create(conn, name, email, me)
+            st.success(f"設定碼：{code}（到期 {exp[:16].replace('T', ' ')} UTC）。只顯示這一次。")
+        except CaseError as e:
+            st.error(str(e))
+    act = [r for r in rows if r["狀態"] != "已撤銷"]
+    if act:
+        pick = st.selectbox("撤銷管理者", act, format_func=lambda r: f"{r['姓名']}（{r['信箱']}）", key="admin_rv")
+        sure = st.checkbox(f"確定撤銷 {pick['姓名']}", key=f"admin_rv_sure_{pick['id']}")
+        if st.button("撤銷", disabled=not sure, key="admin_rv_go"):
+            AD.revoke(conn, pick["id"], me)
+            st.success("已撤銷，對方下次操作就會被登出。")
+            st.rerun()
 
 
 def _config_dir():
@@ -304,7 +377,7 @@ def _config_dir():
     return Path(os.environ["CASEMGR_CONFIG"]) if os.environ.get("CASEMGR_CONFIG") else CONFIG_DIR
 
 
-def _apply_new_tenants(conn, entries, industries) -> None:
+def _apply_new_tenants(conn, entries, industries, clear_draft: bool = False) -> None:
     """寫入試用客戶設定、同步資料庫並記錄。"""
     from . import cases as C
     from . import tenant_admin as T
@@ -314,11 +387,14 @@ def _apply_new_tenants(conn, entries, industries) -> None:
     C.seed_tenants(conn, load_config(cfg_dir))
     for t in added:
         tid = conn.execute("SELECT id FROM tenants WHERE code=?", (t["code"],)).fetchone()["id"]
-        C.log_event(conn, tid, None, "新增試用公司", "系統管理者", code=t["code"], name=t["name"],
+        C.log_event(conn, tid, None, "新增試用公司", _admin_actor()["name"], code=t["code"], name=t["name"],
                     industry=t["industry"], file=str(path))
     conn.commit()
     st.session_state[_FLASH] = ("已新增：" + "、".join(f"{t['name']}（{t['code']}）" for t in added) +
                                 "。已寫入「試用客戶設定.xlsx」（舊版備份在 config/history/），員工現在可以申請帳號。")
+    if clear_draft:                       # 從批次匯入檔成功寫入後清掉草稿
+        conn.execute("DELETE FROM admin_drafts WHERE kind='tenant_import'")
+        conn.commit()
     st.rerun()
 
 
@@ -460,7 +536,7 @@ def _mail_admin(conn, secret) -> None:
         st.warning("正式寄出會真的寄給客戶。")
     if pick != cur and st.button("套用寄信模式", key="mail_mode_go", type="primary"):
         try:
-            AS.set_mail_mode(conn, pick, A.ADMIN_NAME)
+            AS.set_mail_mode(conn, pick, _admin_actor()["name"])
             st.success(f"已切換為「{AS.MAIL_MODES[pick]}」。員工重新整理頁面後生效。")
         except CaseError as e:
             st.error(f"沒有切換：{e}")
@@ -487,7 +563,7 @@ def _mail_admin(conn, secret) -> None:
                                    key=f"mb_min_{t['id']}")
             if st.button("儲存", key=f"mb_save_{t['id']}"):
                 try:
-                    AS.set_mailbox(conn, t["id"], on, folder, int(days), int(mins), A.ADMIN_NAME)
+                    AS.set_mailbox(conn, t["id"], on, folder, int(days), int(mins), _admin_actor()["name"])
                     st.success("已儲存。")
                 except CaseError as e:
                     st.error(str(e))
@@ -560,9 +636,28 @@ def _company_admin(conn) -> None:
         st.download_button("下載匯入範本", T.import_template(), "新增公司匯入範本.xlsx",
                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         up = st.file_uploader("上傳匯入檔（.xlsx）", type=["xlsx"], key="tenant_import")
-        if up is not None:
+        draft = conn.execute("SELECT * FROM admin_drafts WHERE kind='tenant_import'").fetchone()
+        src_name, src_bytes = (up.name, up.getvalue()) if up is not None else (None, None)
+        if draft is not None:
+            with st.container(border=True):
+                st.caption(f"草稿：{draft['filename']}（{draft['saved_by']}，{draft['saved_at'][:16]} UTC）")
+                d1, d2 = st.columns(2)
+                if up is None and d1.toggle("用草稿預覽", value=True, key="tenant_draft_use"):
+                    src_name, src_bytes = draft["filename"], bytes(draft["content"])
+                if d2.button("刪除草稿", key="tenant_draft_del"):
+                    conn.execute("DELETE FROM admin_drafts WHERE kind='tenant_import'")
+                    conn.commit()
+                    st.rerun()
+        if up is not None and st.button("存成草稿（先不匯入）", key="tenant_draft_save"):
+            conn.execute("INSERT INTO admin_drafts (kind, filename, content, saved_by) VALUES ('tenant_import',?,?,?)"
+                         " ON CONFLICT(kind) DO UPDATE SET filename=excluded.filename, content=excluded.content,"
+                         " saved_by=excluded.saved_by, saved_at=datetime('now')",
+                         (up.name[:200], up.getvalue(), _admin_actor()["name"]))
+            conn.commit()
+            st.success("已存成草稿，之後可回來預覽再匯入（只保留最新一份）。")
+        if src_bytes is not None:
             try:
-                entries = T.read_import(up.getvalue())
+                entries = T.read_import(src_bytes)
             except ValueError as e:
                 st.error(str(e))
             else:
@@ -572,12 +667,39 @@ def _company_admin(conn) -> None:
                                            for t, s in entries]), hide_index=True, width="stretch")
                 if st.button(f"確認匯入 {len(entries)} 家公司", type="primary"):
                     try:
-                        _apply_new_tenants(conn, entries, industries)
+                        _apply_new_tenants(conn, entries, industries, clear_draft=True)
                     except ValueError as e:
                         st.error(f"沒有匯入：{e}")
 
     with edit:
         _edit_tenant(conn, cfg, industries, counts)
+    _quota_panel(conn)
+
+
+def _quota_panel(conn) -> None:
+    """每家公司每月的素材匯入額度：看用量、調整上限。"""
+    import pandas as pd
+
+    from . import quota as Q
+    with st.expander("每月素材匯入額度", icon=":material/data_usage:"):
+        st.caption("上傳 .eml／.txt、zip 內的檔案與公司信箱收信都算一份；畫面手動登錄不算。用量即時從資料庫計算，"
+                   f"每月 1 日（UTC）歸零。未設定時用 Secrets 的 IMPORT_MONTHLY_LIMIT，再沒有就是 {Q.DEFAULT_LIMIT} 份。")
+        ts = conn.execute("SELECT id, code, name FROM tenants ORDER BY id").fetchall()
+        st.dataframe(pd.DataFrame([{"公司": f"{t['name']}（{t['code']}）", "本月已匯入": Q.used(conn, t["id"]),
+                                    "額度": Q.limit(conn, t["id"]), "剩餘": Q.remaining(conn, t["id"])} for t in ts]),
+                     hide_index=True, width="stretch")
+        c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")
+        t = c1.selectbox("公司", ts, format_func=lambda r: f"{r['name']}（{r['code']}）", key="quota_t")
+        v = c2.number_input("每月額度（份）", 0, 100000, Q.limit(conn, t["id"]), key=f"quota_v_{t['id']}")
+        if c3.button("儲存額度", key="quota_save"):
+            try:
+                Q.set_limit(conn, t["id"], int(v), _admin_actor()["name"])
+                st.success("已儲存。")
+                st.rerun()
+            except CaseError as e:
+                st.error(str(e))
+        if st.button("重新計算用量", key="quota_recalc"):
+            st.rerun()
 
 
 def _edit_tenant(conn, cfg, industries, counts) -> None:
@@ -597,7 +719,7 @@ def _edit_tenant(conn, cfg, industries, counts) -> None:
     def done(message, **detail):
         C.seed_tenants(conn, load_config(cfg_dir))
         tid = conn.execute("SELECT id FROM tenants WHERE code=?", (code,)).fetchone()["id"]
-        C.log_event(conn, tid, None, message, "系統管理者", code=code, **detail)
+        C.log_event(conn, tid, None, message, _admin_actor()["name"], code=code, **detail)
         conn.commit()
         st.session_state[_FLASH] = f"{t['name']}（{code}）已{message[:2]}。設定檔舊版備份在 config/history/。"
         st.rerun()

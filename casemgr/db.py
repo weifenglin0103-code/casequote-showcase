@@ -204,6 +204,40 @@ CREATE TABLE IF NOT EXISTS case_reminders (
     sent_at TEXT NOT NULL DEFAULT (datetime('now')),
     ack_at TEXT
 );
+-- 其他系統管理者（主管理者的密碼雜湊在 Secrets；這裡的由主管理者新增，用設定碼自行設定密碼）
+CREATE TABLE IF NOT EXISTS admins (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    password_hash TEXT,
+    setup_hash TEXT,
+    setup_expires_at TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    revoked_at TEXT
+);
+-- 歷史匯入的原始檔封存（檔案本體在附件儲存區，和可編輯的案件資料分開）
+CREATE TABLE IF NOT EXISTS history_archives (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    filename TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    storage_key TEXT NOT NULL,
+    stats TEXT,
+    imported_by TEXT NOT NULL,
+    imported_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (tenant_id, sha256)
+);
+-- 管理後台的草稿（例如公司批次匯入檔，先存起來、預覽確認後再送出）
+CREATE TABLE IF NOT EXISTS admin_drafts (
+    kind TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    content BLOB NOT NULL,
+    saved_by TEXT NOT NULL,
+    saved_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 -- 畫面上可調的系統設定（寄信模式、收信信箱開關等）；tenant_id=0 為全系統。密碼類一律留在 Secrets
 CREATE TABLE IF NOT EXISTS app_settings (
     tenant_id INTEGER NOT NULL DEFAULT 0,

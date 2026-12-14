@@ -157,6 +157,10 @@ def ingest_file(conn, cfg: Config, tenant_id: int, filename: str, content: bytes
     if len(content) > MAX_FILE_BYTES:
         res["結果"] = f"檔案過大（上限 {MAX_FILE_BYTES // 1024 // 1024} MB），未匯入"
         return res
+    from . import quota
+    if quota.remaining(conn, tenant_id) <= 0:
+        res["結果"] = f"本月匯入額度（{quota.limit(conn, tenant_id)} 份）已用完，未匯入；請聯絡系統管理者"
+        return res
     if filename.lower().endswith(".eml"):
         m = parse_eml(content)
         if m["noise"]:

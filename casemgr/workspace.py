@@ -984,6 +984,8 @@ elif page == "批次匯入與歸案":
     c1, c2 = st.columns(2)
     kind_opt = c1.selectbox("文字檔來源類型", ["自動判斷", "業務筆記", "錄音逐字稿"])
     date_opt = c2.date_input("檔名沒有日期時使用的發言日期", value=None)
+    from casemgr import quota as _Q
+    st.caption(f"本公司本月已匯入 {_Q.used(conn, TID)}／{_Q.limit(conn, TID)} 份素材（額度由系統管理者設定）。")
     files = st.file_uploader("選擇檔案（可多選）", type=["eml", "txt", "zip"], accept_multiple_files=True)
     if files and st.button(f"匯入 {len(files)} 個檔案"):
         results = []
@@ -1115,12 +1117,37 @@ elif page == "歷史匯入":
             if c2.button("匯入"):
                 stats = import_history(conn, TID, up.getvalue(), new_map, up.name, ACTOR,
                                        (CFG.common.gm_margin_below, CFG.common.gm_total_incl_tax_at_least))
+                from casemgr import history_archive as HA
+                from casemgr.runtime import attachment_store
+                try:
+                    HA.archive(conn, attachment_store(), TID, up.name, up.getvalue(), stats, ACTOR)
+                except Exception as e:  # noqa: BLE001  封存失敗不影響已匯入的資料
+                    st.warning(f"原始檔封存失敗：{type(e).__name__}，資料已匯入。")
                 st.success(f"讀取 {stats['rows']} 列：新建案件 {stats['cases_created']}、歷史報價 {stats['quotes']}"
                            f"（重複 {stats['duplicates']}）、歷史異常 {stats['anomalies']}、追問 {stats['followups']}")
                 for err in stats["errors"]:
                     st.warning(err)
         except C.CaseError as e:
             st.error(str(e))
+    from casemgr import history_archive as HA
+    _arch = HA.listing(conn, TID)
+    if _arch:
+        with st.expander(f"已封存的原始追蹤表（{len(_arch)}）", icon=":material/inventory_2:"):
+            st.caption("每次匯入的原始檔另外封存，和可編輯的案件資料分開；同一份檔案只存一次。")
+            from casemgr.runtime import attachment_store
+            for a in _arch:
+                c1, c2 = st.columns([4, 1], vertical_alignment="center")
+                c1.markdown(safe_text(f"**{a['filename']}**　{a['imported_at'][:16]} UTC・{a['imported_by']}・"
+                                      f"{a['size'] // 1024 + 1} KB・{a['summary']}"))
+                _k = f"ha_data_{a['id']}"
+                if _k in st.session_state:
+                    if st.session_state[_k]:
+                        c2.download_button("下載", st.session_state[_k], a["filename"], key=f"ha_{a['id']}")
+                    else:
+                        c2.caption("檔案不在儲存區")
+                elif c2.button("取得檔案", key=f"ha_get_{a['id']}"):
+                    st.session_state[_k] = HA.read(conn, attachment_store(), TID, a["id"])
+                    st.rerun()
     hist = conn.execute("SELECT h.*, c.case_no, c.company_name FROM history_quotes h JOIN cases c ON c.id=h.case_id"
                         " WHERE h.tenant_id=? ORDER BY h.sent_on DESC", (TID,)).fetchall()
     if hist:
