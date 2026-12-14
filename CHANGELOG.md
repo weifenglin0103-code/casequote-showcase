@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **11:00** — **「待業務確認」擱置天數改從來源匯入系統那天起算；主管每日提醒彙總信加入待業務確認清單（沒有到期項目但有待確認時也會寄）** — Claude (`d7564c7`)
+  - 異動檔案：`casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/reminders.py`, `tests/test_bulk_import.py`
 - **10:55** — **AI 擷取顯示進度條（第 i／n 份來源）與耗時、最慢一份秒數、實際使用的模型** — Claude (`aaba58a`)
   - 異動檔案：`casemgr/ai_extract.py`, `casemgr/workspace.py`
 - **10:49** — **AI 擷取加速：各來源並行送出（最多 4 個）、預設低思考等級（模型不支援時自動拿掉）** — Claude (`4d49e88`)
