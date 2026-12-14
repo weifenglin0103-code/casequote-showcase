@@ -72,3 +72,34 @@ def test_history_archive_dedup(conn, tmp_path):
     assert a["filename"] == "追蹤表.xlsx" and "3 列" in a["summary"]
     assert HA.read(conn, store, tid, a["id"]) == b"xlsx-bytes"
     assert HA.read(conn, store, tid + 99, a["id"]) is None      # 其他公司讀不到
+
+
+class FakeStore:
+    def __init__(self, rows=None):
+        self.rows = {r["email"]: r for r in rows or []}
+
+    def fetch_all(self):
+        return list(self.rows.values())
+
+    def upsert(self, rows):
+        for r in rows:
+            self.rows[r["email"]] = dict(r)
+
+
+def test_admins_sync_to_supabase(conn):
+    from casemgr import admin_store as S
+    store = FakeStore()
+    AD.create(conn, "小王", "wang@example.com", PRIMARY)
+    S.push(conn, store, "wang@example.com")
+    assert store.rows["wang@example.com"]["active"] is True and store.rows["wang@example.com"]["setup_hash"]
+    fresh = connect(":memory:")                    # App 重啟：資料庫是空的
+    assert S.sync_on_start(fresh, store) == (1, 0)
+    assert fresh.execute("SELECT name FROM admins").fetchone()["name"] == "小王"
+    AD.revoke(fresh, fresh.execute("SELECT id FROM admins").fetchone()["id"], PRIMARY)
+    S.push(fresh, store, "wang@example.com")
+    assert store.rows["wang@example.com"]["active"] is False
+    other = connect(":memory:")
+    other.execute("INSERT INTO admins (email, name, created_by) VALUES ('li@example.com','小李','x')")
+    other.commit()
+    assert S.sync_on_start(other, store) == (1, 1)     # 本機才有的補上 Supabase
+    assert "li@example.com" in store.rows

@@ -88,6 +88,10 @@ def run(secret: Callable[[str], Optional[str]], session=None) -> list[dict]:
     call(f"資料表：{TABLE}", lambda: s.get(f"{base}/rest/v1/{TABLE}", params={"select": "staff_key"},
                                          headers={"Prefer": "count=exact", "Range": "0-0"}, timeout=20),
          lambda r: f"可讀取，共 {r.headers.get('content-range', '*/?').split('/')[-1]} 筆帳號")
+    if call("資料表：casemgr_admins", lambda: s.get(f"{base}/rest/v1/casemgr_admins", params={"select": "email"},
+                                                  headers={"Prefer": "count=exact", "Range": "0-0"}, timeout=20),
+            lambda r: f"可讀取，共 {r.headers.get('content-range', '*/?').split('/')[-1]} 位管理者") is None:
+        out[-1]["結果"] += "（請在 SQL Editor 執行 docs/supabase_admins.sql 建表）"
     call("寫入測試（Storage）", lambda: s.post(f"{base}/storage/v1/object/{BUCKET}/health/check.txt", data=b"ok",
                                              headers={"x-upsert": "true", "Content-Type": "text/plain"}, timeout=20),
          lambda r: "可寫入")

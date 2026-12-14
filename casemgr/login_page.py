@@ -258,6 +258,8 @@ def _admin_setup(conn) -> None:
             else:
                 try:
                     AD.setup_password(conn, email, code, pw)
+                    from .runtime import save_admin
+                    save_admin(conn, email)
                     st.success("已設定密碼，請用信箱與新密碼登入。")
                 except CaseError as e:
                     st.error(str(e))
@@ -357,6 +359,10 @@ def _admins_panel(conn) -> None:
         try:
             code, exp = AD.create(conn, name, email, me)
             st.success(f"設定碼：{code}（到期 {exp[:16].replace('T', ' ')} UTC）。只顯示這一次。")
+            from .runtime import save_admin
+            warn = save_admin(conn, email)
+            if warn:
+                st.warning(warn)
         except CaseError as e:
             st.error(str(e))
     act = [r for r in rows if r["狀態"] != "已撤銷"]
@@ -365,7 +371,10 @@ def _admins_panel(conn) -> None:
         sure = st.checkbox(f"確定撤銷 {pick['姓名']}", key=f"admin_rv_sure_{pick['id']}")
         if st.button("撤銷", disabled=not sure, key="admin_rv_go"):
             AD.revoke(conn, pick["id"], me)
-            st.success("已撤銷，對方下次操作就會被登出。")
+            from .runtime import save_admin
+            warn = save_admin(conn, pick["信箱"])
+            if warn:
+                st.session_state["admin_sync_warn"] = warn
             st.rerun()
 
 

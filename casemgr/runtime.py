@@ -95,6 +95,13 @@ def _open_conn():
                 print(f"已把 {pushed} 個帳號寫入 Supabase")
         except Exception as e:  # noqa: BLE001
             print(f"無法從 Supabase 還原帳號：{type(e).__name__}")
+    from . import admin_store
+    astore = admin_store.from_secrets(secret)
+    if astore is not None:
+        try:
+            admin_store.sync_on_start(conn, astore)
+        except Exception as e:  # noqa: BLE001  資料表還沒建也照常啟動（只靠資料庫備份）
+            print(f"無法同步管理者到 Supabase：{type(e).__name__}")
     return conn
 
 
@@ -141,6 +148,17 @@ def attachment_store():
 def credential_store():
     """Supabase 憑證儲存；未設定 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY 時為 None（只用 SQLite）。"""
     return cred_store.from_secrets(secret)
+
+
+def save_admin(conn, email: str) -> Optional[str]:
+    """管理者變動後同步到 Supabase 的 casemgr_admins；失敗回傳提示文字。"""
+    from . import admin_store
+    try:
+        admin_store.push(conn, admin_store.from_secrets(secret), (email or "").strip().lower())
+        return None
+    except Exception as e:  # noqa: BLE001
+        return (f"已更新，但同步到 Supabase 的 casemgr_admins 失敗（{type(e).__name__}）。"
+                "請確認已在 SQL Editor 執行 docs/supabase_admins.sql；資料仍會隨資料庫備份。")
 
 
 def save_staff(conn, staff_id: int) -> Optional[str]:

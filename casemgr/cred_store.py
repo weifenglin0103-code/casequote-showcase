@@ -24,9 +24,10 @@ def _key(tenant_code: str, name: str) -> str:
 
 
 class SupabaseStore:
-    def __init__(self, url: str, key: str, session=None):
+    def __init__(self, url: str, key: str, session=None, table: str = TABLE, conflict: str = "staff_key"):
         import requests  # streamlit 的相依套件已包含 requests
-        self.base = url.rstrip("/") + f"/rest/v1/{TABLE}"
+        self.base = url.rstrip("/") + f"/rest/v1/{table}"
+        self.conflict = conflict
         self.s = session or requests.Session()
         self.s.headers.update({"apikey": key, "Content-Type": "application/json"})
         if key.startswith("eyJ"):   # 舊版 JWT 格式的 service_role 金鑰需要 Bearer；新版 sb_secret_ 金鑰只放 apikey
@@ -40,7 +41,7 @@ class SupabaseStore:
     def upsert(self, rows: list[dict]) -> None:
         if not rows:
             return
-        r = self.s.post(self.base, params={"on_conflict": "staff_key"}, json=rows, timeout=10,
+        r = self.s.post(self.base, params={"on_conflict": self.conflict}, json=rows, timeout=10,
                         headers={"Prefer": "resolution=merge-duplicates,return=minimal"})
         r.raise_for_status()
 
