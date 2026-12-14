@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **10:05** — **管理後台「素材批次歸檔（跨公司）」：依員工信箱、筆記作者、錄音者判斷公司，走既有匯入規則，依候選值檔建案並指定負責業務，原檔依公司／案件存為附件** — Claude (`161fe7d`)
+  - 異動檔案：`casemgr/bulk_import.py`, `casemgr/login_page.py`, `tests/test_bulk_import.py`
 - **09:52** — **改用 st.iframe 執行頁面腳本（st.html 會濾掉腳本），修正深色模式與保持登入** — Claude (`ce882ee`)
   - 異動檔案：`casemgr/ui.py`
 - **09:51** — **st.html 腳本加上隱藏元素，避免被當成純樣式而不執行** — Claude (`bcacd8e`)
