@@ -24,6 +24,14 @@ DEFAULT_MODEL = "gemini-3.8-flash"
 # 指定的模型回 404（停用或新專案不開放舊模型）時依序改用；用成功的會記住，之後直接用
 FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")
 _working: dict[str, str] = {}
+_no_thinking_cfg: set[str] = set()
+
+
+def _fast_thinking(model: str) -> dict:
+    """擷取與草稿不需要長推理：Gemini 3 系列用低思考等級，2.5 系列關掉思考預算，回應快很多。"""
+    if model.startswith("gemini-2.5"):
+        return {"thinkingBudget": 0}
+    return {"thinkingLevel": "low"}
 MAX_BODY = 12000
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<!\d)(?:\+?886[-\s]?|0)\d(?:[-\s]?\d){7,9}(?!\d)")
@@ -62,17 +70,23 @@ def _schema() -> dict:
 
 
 def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 60,
-                schema: Optional[dict] = None, extra_parts: Optional[list] = None, as_json: bool = True):
+                schema: Optional[dict] = None, extra_parts: Optional[list] = None, as_json: bool = True,
+                thinking: Optional[dict] = None):
     """呼叫 Gemini。預設回傳依 schema 解析的 JSON；as_json=False 回傳純文字。"""
     config = {"temperature": 0}
+    if thinking:
+        config["thinkingConfig"] = thinking
     if as_json:
         config.update(responseMimeType="application/json", responseSchema=schema or _schema())
-    payload = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}] + list(extra_parts or [])}],
-                          "generationConfig": config}).encode()
+    contents = [{"role": "user", "parts": [{"text": prompt}] + list(extra_parts or [])}]
     first = _working.get(model, model)
     tried, data = [], None
     for m in dict.fromkeys([first, model, *FALLBACK_MODELS]):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+        cfg_m = dict(config)
+        if "thinkingConfig" not in cfg_m and m not in _no_thinking_cfg:
+            cfg_m["thinkingConfig"] = _fast_thinking(m)
+        payload = json.dumps({"contents": contents, "generationConfig": cfg_m}).encode()
         req = urllib.request.Request(url, payload, method="POST",
                                      headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
         try:
@@ -84,6 +98,9 @@ def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: 
             if e.code == 404:
                 tried.append(m)
                 continue
+            if e.code == 400 and "thinkingConfig" in cfg_m and m not in _no_thinking_cfg:
+                _no_thinking_cfg.add(m)          # 這個模型不吃思考設定：拿掉再送一次
+                return call_gemini(prompt, api_key, model, timeout, schema, extra_parts, as_json, thinking)
             raise CaseError(f"AI 服務回應錯誤 {e.code}（模型 {m}；請檢查 GEMINI_API_KEY 與用量）") from None
         except (urllib.error.URLError, TimeoutError) as e:
             raise CaseError(f"連不到 AI 服務：{type(e).__name__}") from None
@@ -148,11 +165,15 @@ def extract_case(conn, cfg: Config, tenant_id: int, case_id: int, actor: str, ap
     out = {"來源數": 0, "新增": 0, "丟掉": []}
     rows = conn.execute("SELECT * FROM sources WHERE tenant_id=? AND case_id=? AND duplicate_of IS NULL"
                         " AND COALESCE(suspicious,0)=0 ORDER BY received_on, id", (tenant_id, case_id)).fetchall()
+    rows = [s for s in rows if s["id"] not in done and (s["body"] or "").strip()]
+    bodies = {s["id"]: mask(s["body"])[:MAX_BODY] for s in rows}
+    # 各來源同時送 AI（最多 4 個並行），結果再依序寫入資料庫
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(4, len(rows) or 1)) as ex:
+        futures = {s["id"]: ex.submit(caller, build_prompt(fields, bodies[s["id"]])) for s in rows}
     for s in rows:
-        if s["id"] in done or not (s["body"] or "").strip():
-            continue
-        body = mask(s["body"])[:MAX_BODY]
-        ok, dropped = vet(fields, caller(build_prompt(fields, body)), body)
+        body = bodies[s["id"]]
+        ok, dropped = vet(fields, futures[s["id"]].result(), body)
         have = {(r["field"], r["value"]) for r in conn.execute(
             "SELECT field, value FROM candidates WHERE source_id=?", (s["id"],))}
         added = 0
