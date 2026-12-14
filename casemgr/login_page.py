@@ -320,6 +320,38 @@ def _apply_new_tenants(conn, entries, industries) -> None:
     st.rerun()
 
 
+def _bulk_panel(conn, cfg) -> None:
+    """跨公司素材批次歸檔：依員工信箱、筆記作者、錄音者判斷公司，依候選值檔建案、指定負責業務，原檔存為案件附件。"""
+    import json as _json
+
+    import pandas as pd
+
+    from . import bulk_import as B
+    from .runtime import attachment_store
+    with st.expander("素材批次歸檔（跨公司）", icon=":material/folder_managed:"):
+        st.caption("一次上傳多家公司的 .eml／.txt，系統依收寄件人信箱、筆記檔名、錄音者判斷公司，走既有的匯入規則；"
+                   "再依候選值檔建立或歸入案件、指定負責業務，原始檔另存為案件附件（依公司、案件分開存放）。")
+        files = st.file_uploader("素材檔（可多選）", type=["eml", "txt", "md"], accept_multiple_files=True, key="bulk_files")
+        use_default = st.checkbox("使用內建的 10/14 候選值檔（replay/新案候選_1014.json）", value=True, key="bulk_default")
+        cand_up = None if use_default else st.file_uploader("候選值檔（JSON，可不上傳）", type=["json"], key="bulk_cand")
+        if files and st.button(f"歸檔 {len(files)} 個檔案", key="bulk_go", type="primary"):
+            try:
+                cand = B.load_default_candidates() if use_default else (
+                    _json.loads(cand_up.getvalue().decode("utf-8")) if cand_up else None)
+                with st.spinner("歸檔中…"):
+                    r = B.run(conn, cfg, [(f.name, f.getvalue()) for f in files], "管理者", attachment_store(), cand)
+                st.success(f"完成：{len(r['files'])} 個檔案、{len(r['cases'])} 個案件。資料約 20 秒內備份到 Supabase。")
+                if r["cases"]:
+                    st.markdown("**案件**")
+                    st.dataframe(pd.DataFrame(r["cases"]), hide_index=True, width="stretch")
+                st.markdown("**檔案**")
+                st.dataframe(pd.DataFrame(r["files"]), hide_index=True, width="stretch")
+                for s_ in r["skipped"]:
+                    st.warning("略過：" + s_)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"歸檔失敗：{e}")
+
+
 def _demo_panel(conn, cfg) -> None:
     """展示用：載入或移除示範成交資料（客戶名稱以「示範｜」開頭，可一鍵移除）。"""
     from datetime import date
@@ -410,6 +442,7 @@ def _company_admin(conn) -> None:
                                 "案件數": counts.get(t["code"], 0)} for t in cfg.tenants]),
                  hide_index=True, width="stretch")
     _demo_panel(conn, cfg)
+    _bulk_panel(conn, cfg)
     if not industries:
         st.warning("還沒有任何產業設定檔，請先到員工工作區「設定管理」上傳產業設定檔。")
         return
