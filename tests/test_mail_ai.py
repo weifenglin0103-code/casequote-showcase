@@ -178,9 +178,12 @@ def test_ai_next_steps_read_only(ctx):
 
     def caller(prompt, **kw):
         seen["p"] = prompt
-        return [{"action": f"步驟{i}", "reason": "理由"} for i in range(5)]
-    steps = AIA.next_steps(c, CFG, tid, cid, D, "業務A", "k", caller=caller)
-    assert [s["action"] for s in steps] == ["步驟0", "步驟1", "步驟2"]
+        return {"steps": [{"action": f"步驟{i}", "reason": "理由"} for i in range(5)], "risk": "久未回覆",
+                "email_subject": "跟進", "email_body": "王小姐您好，想確認需求。"}
+    out = AIA.next_steps(c, CFG, tid, cid, D, "業務A", "k", caller=caller)
+    assert [s["action"] for s in out["steps"]] == ["步驟0", "步驟1", "步驟2"]
+    assert out["risk"] == "久未回覆" and out["email"]["subject"] == "跟進"
+    assert "成交機率" in seen["p"] and "不要提成本" in seen["p"]
     assert "缺漏或待確認" in seen["p"] and "wang@jia" not in seen["p"]
     assert c.execute("SELECT COUNT(*) FROM requirements").fetchone()[0] == before
 
@@ -214,3 +217,23 @@ def test_recording_analysis_prompt_and_title(ctx):
     assert "【客戶疑慮】" in seen["p"]
     [d] = DG.list_digests(c, tid, cid, "業務A")
     assert "AI 錄音分析" in d["title"] and d["excerpts"] == ["我們擔心夜間人力不足"]
+
+
+def test_ai_followup_send_owner_only_once(ctx, tmp_path, monkeypatch):
+    from casemgr.mailer import MailSettings
+    from casemgr.workflow import send_ai_followup
+    monkeypatch.chdir(tmp_path)
+    c, tid = ctx
+    cid, sid = _case_with_source(c, tid, "想詢價")
+    c.execute("UPDATE cases SET owner='業務A' WHERE id=?", (cid,))
+    c.commit()
+    sent = []
+    monkeypatch.setattr("casemgr.mailer._deliver", lambda s, msg, rcpt, key: sent.append(rcpt))
+    s = MailSettings(mode="test", host="h", sender="me@x.example", test_to="t@x.example")
+    with pytest.raises(C.CaseError, match="負責業務"):
+        send_ai_followup(c, CFG, s, tid, cid, "主旨", "王小姐您好，請問需求。", D, "主管A")
+    with pytest.raises(C.CaseError, match="主旨"):
+        send_ai_followup(c, CFG, s, tid, cid, "", "短", D, "業務A")
+    r = send_ai_followup(c, CFG, s, tid, cid, "跟進", "王小姐您好，想確認需求。", D, "業務A")
+    assert r["status"] == "已寄出" and r["due_on"] and len(sent) == 1
+    assert send_ai_followup(c, CFG, s, tid, cid, "跟進", "王小姐您好，想確認需求。", D, "業務A")["status"] == "已寄過"

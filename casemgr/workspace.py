@@ -29,7 +29,7 @@ from casemgr.quotes import (approve_quote, approver_role_for, pending_for, pendi
 from casemgr.report import render_report_html, send_weekly_report, todo_items, weekly_report
 from casemgr.runtime import app_config, get_conn, secret
 from casemgr.ui import page_heading
-from casemgr.workflow import resolve_uncertain, send_followup, send_quote
+from casemgr.workflow import send_ai_followup, resolve_uncertain, send_followup, send_quote
 
 CFG = app_config()
 _PENDING_MAX = 50   # 待歸案畫面一次最多顯示幾筆（每筆都要即時算建議）
@@ -409,19 +409,48 @@ elif page == "需求確認與補件":
         st.caption("階段基準分乘上各項係數，限制在 1～99%；只用於排序與警示，不是預測。")
     gemini_key = GEMINI_KEY
     if gemini_key:
-        with st.expander("下一步建議（AI）", icon=":material/lightbulb:"):
-            st.caption("依本案階段、已確認需求、缺漏與待辦給最多 3 條建議，只供參考，不會改任何資料。")
+        with st.expander("下一步建議與跟進信（AI）", icon=":material/lightbulb:"):
+            st.caption("依本案階段、成交機率、已確認需求、缺漏與待辦，給最多 3 條建議、風險看法與跟進信草稿；"
+                       "建議只供參考，跟進信要你修改確認後才寄。")
+            _nk = f"ai_next_out_{case['id']}"
             if st.button("產生建議", key=f"ai_next_{case['id']}"):
                 from casemgr import ai_assist as AIA
                 with st.spinner("思考中…"):
                     try:
-                        st.session_state[f"ai_next_out_{case['id']}"] = AIA.next_steps(
-                            conn, CFG, TID, case["id"], today, ACTOR, gemini_key, GEMINI_MODEL)
+                        out = AIA.next_steps(conn, CFG, TID, case["id"], today, ACTOR, gemini_key, GEMINI_MODEL)
+                        st.session_state[_nk] = out
+                        st.session_state[f"fu_subj_{case['id']}"] = out["email"]["subject"]
+                        st.session_state[f"fu_body_{case['id']}"] = out["email"]["body"]
                     except C.CaseError as e:
                         st.error(str(e))
-            for i, x in enumerate(st.session_state.get(f"ai_next_out_{case['id']}", []), 1):
-                st.markdown(f"**{i}. {safe_text(x['action'])}**")
-                st.text(x["reason"])
+            out = st.session_state.get(_nk)
+            if out:
+                for i, x in enumerate(out["steps"], 1):
+                    st.markdown(f"**{i}. {safe_text(x['action'])}**")
+                    st.text(x["reason"])
+                if out["risk"]:
+                    st.caption("風險：" + out["risk"])
+                if out["email"]["body"]:
+                    st.markdown("**跟進信草稿**")
+                    subj = st.text_input("主旨", key=f"fu_subj_{case['id']}")
+                    body = st.text_area("內文", key=f"fu_body_{case['id']}", height=220)
+                    if not case["contact_email"]:
+                        st.info("本案沒有登記信箱，請改用電話跟進。")
+                    elif not DG.is_owner(conn, TID, case["id"], ACTOR):
+                        st.caption("只有負責業務可以寄出跟進信。")
+                    elif st.button("寄給客戶", key=f"fu_send_{case['id']}", type="primary"):
+                        try:
+                            r = send_ai_followup(conn, CFG, MAIL, TID, case["id"], subj, body, today, ACTOR)
+                            if r["status"] == "已寄出":
+                                st.success(f"已寄出，追問期限 {r.get('due_on')}。")
+                            elif r["status"] == PREVIEW:
+                                st.warning("寄信模式是 dryrun：只存成預覽，尚未寄出。")
+                            elif r["status"] == "已寄過":
+                                st.info("同一份內容已經寄過。")
+                            else:
+                                st.warning(f"{r['status']}：{r.get('error') or ''}")
+                        except C.CaseError as e:
+                            st.error(str(e))
     if gemini_key:
         with st.expander("AI 擷取建議值（Gemini）", icon=":material/auto_awesome:"):
             st.caption("對本案還沒跑過的來源請 AI 找需求值。只會新增「建議值」，每個值都附逐字原句，仍要你逐欄確認；"

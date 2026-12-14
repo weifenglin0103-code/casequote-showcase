@@ -69,6 +69,27 @@ def send_followup(conn, cfg: Config, settings: MailSettings, tenant_id: int, cas
     return r
 
 
+def send_ai_followup(conn, cfg: Config, settings: MailSettings, tenant_id: int, case_id: int, subject: str,
+                     body: str, sent_on: date, actor: str) -> dict:
+    """寄出業務確認過的 AI 跟進信（只有負責業務）。同一份內容不會重複寄；寄出後開始算追問期限。"""
+    import hashlib
+    case = get_case(conn, tenant_id, case_id)
+    if (case["owner"] or "").strip() != (actor or "").strip():
+        raise CaseError("只有案件負責業務可以寄跟進信")
+    subject, body = (subject or "").strip(), (body or "").strip()
+    if not subject or len(body) < 10:
+        raise CaseError("請填寫主旨與內文")
+    if not case["contact_email"]:
+        raise CaseError("沒有登記信箱，不可寄信，請改走電話待辦")
+    version = hashlib.sha256((subject + "\n" + body).encode()).hexdigest()[:12]
+    r = send_mail(conn, settings, tenant_id=tenant_id, case_id=case_id, send_type="跟進信", doc_version=version,
+                  to=[case["contact_email"]], cc=_owner_email(conn, tenant_id, case["owner"]), subject=subject,
+                  body=body, actor=actor, holidays=cfg.common.holidays or ())
+    if r["status"] == "已寄出":
+        r["due_on"] = record_followup(conn, cfg, tenant_id, case_id, sent_on, actor)
+    return r
+
+
 def resolve_uncertain(conn, cfg: Config, tenant_id: int, outbox_id: int, delivered: bool, sent_on: date,
                       actor: str, note: str) -> None:
     row = conn.execute("SELECT * FROM outbox WHERE id=? AND tenant_id=?", (outbox_id, tenant_id)).fetchone()
@@ -82,3 +103,5 @@ def resolve_uncertain(conn, cfg: Config, tenant_id: int, outbox_id: int, deliver
             _mark_quote_sent(conn, tenant_id, q, sent_on, actor)
     elif row["send_type"] == "補件":
         record_followup(conn, cfg, tenant_id, row["case_id"], date.fromisoformat(row["doc_version"]), actor)
+    elif row["send_type"] == "跟進信":
+        record_followup(conn, cfg, tenant_id, row["case_id"], sent_on, actor)
