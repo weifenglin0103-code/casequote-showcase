@@ -50,3 +50,15 @@ def test_run_creates_cases_owners_and_attachments(tmp_path):
     assert c.execute("SELECT COUNT(*) FROM case_attachments").fetchone()[0] == 1
     # 只上傳部分檔案的案件會列在略過，不會亂建
     assert r["skipped"] == []
+
+
+def test_pending_confirmations_lists_unconfirmed_by_owner(tmp_path):
+    from casemgr import dashboards as D
+    c = setup()
+    B.run(c, CFG, [("信件_L7.eml", eml("許立文 <hsu.lw@beichen-dental.example.com>", "yang.ty@muqi.example.com",
+                                       "診所裝修詢問", "我們是北辰牙醫診所，想詢問裝修。", "<l7@x>"))],
+          "管理者", LocalStore(tmp_path / "s"), B.load_default_candidates(), date(2026, 10, 14))
+    mq = c.execute("SELECT id FROM tenants WHERE code='MQ'").fetchone()[0]
+    [row] = D.pending_confirmations(c, CFG, mq, date(2026, 10, 20))
+    assert row["負責業務"] == "楊子毅" and row["案件數"] == 1 and row["待確認欄位"] > 0
+    assert row["最久擱置（天）"] >= 6 and "MQ-2610" in row["案件"]

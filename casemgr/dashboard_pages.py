@@ -104,6 +104,14 @@ def _workbench(conn, cfg, tid, me, today):
     with c2:
         st.subheader("近 6 個月成交金額")
         _won_trend(conn, tid, today)
+    st.subheader("待業務確認")
+    st.caption("需求欄位由負責業務向客戶核對後確認；這裡列出各業務還沒確認的建議值、衝突與必填缺漏，"
+               "「最久擱置」以最早一筆候選值的日期起算。")
+    pend = D.pending_confirmations(conn, cfg, tid, today)
+    if pend:
+        st.dataframe(pd.DataFrame(pend), width="stretch", hide_index=True)
+    else:
+        st.caption("目前沒有待確認的需求欄位。")
     from . import deal_score as DS
     st.subheader("成交機率偏低（規則估算）")
     st.caption("依規則估算、非統計預測，進行中案件分數最低的 8 件；到「需求確認與補件」看完整加減分原因與 AI 建議。")

@@ -125,6 +125,42 @@ def owner_workload(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]
     return sorted(rows.values(), key=lambda r: (-r["逾期"], -r["進行中"], r["負責人"]))
 
 
+def pending_confirmations(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
+    """主管用：每位業務在進行中案件裡還沒確認的需求欄位（建議值、衝突）與必填缺漏，最久擱置天數依最早候選值的日期。"""
+    from . import cases as C
+    rows: dict[str, dict] = {}
+    for c in _cases(conn, tenant_id):
+        if c["stage"] in (WON, LOST):
+            continue
+        name = c["owner"] or "未指定"
+        r = rows.setdefault(name, {"負責業務": name, "案件數": 0, "待確認欄位": 0, "必填缺漏": 0,
+                                   "最久擱置（天）": 0, "_cases": []})
+        n_wait = n_miss = 0
+        oldest = None
+        for v in C.field_views(conn, cfg, tenant_id, c["id"]):
+            if v.status in ("建議值", "衝突"):
+                n_wait += 1
+                for cand in v.candidates or []:
+                    oldest = min(oldest or cand["said_on"], cand["said_on"])
+            elif v.status == "缺漏" and v.field.required:
+                n_miss += 1
+        if not (n_wait or n_miss):
+            continue
+        r["案件數"] += 1
+        r["待確認欄位"] += n_wait
+        r["必填缺漏"] += n_miss
+        if oldest:
+            try:
+                r["最久擱置（天）"] = max(r["最久擱置（天）"], (as_of - date.fromisoformat(oldest[:10])).days)
+            except ValueError:
+                pass
+        r["_cases"].append(c["case_no"])
+    out = [r for r in rows.values() if r["案件數"]]
+    for r in out:
+        r["案件"] = "、".join(r.pop("_cases"))
+    return sorted(out, key=lambda r: (-r["最久擱置（天）"], -r["待確認欄位"], r["負責業務"]))
+
+
 def monthly_won(conn, tenant_id: int, as_of: date, months: int = 6) -> list[dict]:
     """近 N 個月（含本月）成交件數與含稅金額，依推進到簽約的日期歸月。"""
     keys = []

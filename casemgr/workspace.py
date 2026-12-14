@@ -420,6 +420,10 @@ elif page == "新增來源":
 # ---------- 需求確認與補件 ----------
 elif page == "需求確認與補件":
     case = case_picker("rq")
+    RO = not DG.is_owner(conn, TID, case["id"], ACTOR)    # 非負責業務（主管）只能看
+    if RO:
+        st.info(f"需求確認與補件由負責業務「{case['owner'] or '未指定'}」處理，你在這頁只能檢視。"
+                "要換人處理，請到「工作台」的改派。", icon=":material/visibility:")
     from casemgr import deal_score as DS
     _sc = DS.score_case(conn, CFG, TID, case["id"], today)
     with st.expander(f"成交機率（規則估算）：{_sc['score']}%・{_sc['level']}", icon=":material/speed:"):
@@ -427,7 +431,7 @@ elif page == "需求確認與補件":
         for f in _sc["factors"]:
             st.markdown(f"- {safe_text(f)}")
         st.caption("階段基準分乘上各項係數，限制在 1～99%；只用於排序與警示，不是預測。")
-    gemini_key = GEMINI_KEY
+    gemini_key = None if RO else GEMINI_KEY
     if gemini_key:
         with st.expander("下一步建議與跟進信（AI）", icon=":material/lightbulb:"):
             st.caption("依本案階段、成交機率、已確認需求、缺漏與待辦，給最多 3 條建議、風險看法與跟進信草稿；"
@@ -507,6 +511,8 @@ elif page == "需求確認與補件":
                                         "編號": c["ref"], "日期": c["said_on"],
                                         "約數": "是" if c["approximate"] else "", "原句": c["quote"]}
                                        for c in v.candidates]))
+            if RO:
+                continue
             default = v.confirmed if v.status == "已確認" else v.suggested
             raw = st.text_input("確認值（JSON 或文字）", key=f"cv_{case['id']}_{f.code}",
                                 **keep(f"cv_{case['id']}_{f.code}", "" if default is None else json.dumps(default, ensure_ascii=False)))
@@ -532,7 +538,8 @@ elif page == "需求確認與補件":
         st.warning("沒有登記信箱，不可寄信。請改走電話待辦：" + "、".join(i["label"] for i in letter["items"]))
     else:
         st.text(f"收件：{letter['to']}　副本：{letter['cc'] or '（負責業務）'}\n主旨：{letter['subject']}")
-        st.text_area("內容", letter["body"], height=220)
+        st.text_area("內容", letter["body"], height=220, disabled=RO)
+    if letter["items"] and not letter["phone_todo"] and not RO:
         sent_on = st.date_input("補件信寄出日", value=today)
         if st.button("試寄補件信到測試信箱", key="trial_letter"):
             show_trial(trial_followup_letter, conn, CFG, MAIL, TID, case["id"], ACTOR)
@@ -551,7 +558,7 @@ elif page == "需求確認與補件":
                     st.error(f"寄送{r['status']}：{r['error']}")
             except C.CaseError as e:
                 st.error(str(e))
-    if conn.execute("SELECT 1 FROM followups WHERE case_id=? AND resolved_on IS NULL", (case["id"],)).fetchone():
+    if not RO and conn.execute("SELECT 1 FROM followups WHERE case_id=? AND resolved_on IS NULL", (case["id"],)).fetchone():
         st.caption("此案有待追問的補件信。收到客戶實質回覆（不含休假自動回覆）後請標記：")
         if st.button("客戶已實質回覆"):
             C.resolve_followup(conn, TID, case["id"], today, ACTOR); st.rerun()
@@ -561,6 +568,8 @@ elif page == "需求確認與補件":
         st.subheader("可疑來信")
         for srow in sus:
             st.error(f"{srow['received_on']} {srow['ref'] or ''}：{srow['suspicious_reason']}\n\n{srow['body']}")
+            if RO:
+                continue
             note = st.text_input("查核說明（例如：已電話向登記窗口確認）", key=f"sus{srow['id']}")
             if st.button("標記已查核", key=f"susb{srow['id']}"):
                 try:
@@ -569,7 +578,11 @@ elif page == "需求確認與補件":
                     st.error(str(e))
 
     srcs = case_sources(conn, TID, case["id"])
-    if srcs:
+    if srcs and RO:
+        with st.expander(f"此案件的來源（{len(srcs)}）"):
+            for srow in srcs:
+                st.text(f"{srow['received_on']}　{srow['kind']}　{safe_text(srow['ref'] or '')}")
+    elif srcs:
         with st.expander(f"此案件的來源（{len(srcs)}）與解除歸案"):
             st.caption("歸錯案時，可把來源放回待歸案。尚未被需求確認採用的候選值會一併作廢；已被採用的會擋住並提示。")
             for srow in srcs:
@@ -585,6 +598,8 @@ elif page == "需求確認與補件":
 
     st.subheader("階段推進")
     st.write(f"目前階段：**{case['stage']}**")
+    if RO:
+        st.stop()
     c1, c2 = st.columns(2)
     to = c1.selectbox("推進到", C.STAGES[1:] + [C.LOST])
     why = c2.text_input("原因／依據")
