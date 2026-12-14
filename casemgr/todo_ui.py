@@ -206,7 +206,10 @@ def contact_form(conn, cfg, tid: int, case_id: int, actor: str, today: date, key
     tok_key = f"{key}_token_{case_id}"
     if tok_key not in st.session_state:
         st.session_state[tok_key] = K.new_token()
-    st.caption(f"窗口：{safe_text(info['窗口'] or '（未登記）')}　時間：{datetime.now():%Y-%m-%d %H:%M}（自動帶入）")
+    from zoneinfo import ZoneInfo
+    from .workdate import tz_name
+    when = datetime.combine(today, datetime.now(ZoneInfo(tz_name())).time().replace(second=0, microsecond=0))
+    st.caption(f"窗口：{safe_text(info['窗口'] or '（未登記）')}　時間：{when:%Y-%m-%d %H:%M}（自動帶入，依工作基準日與台北時間）")
     contact_links(info, f"{key}_links")
     sum_key = f"{key}_summary_{case_id}"
     if gemini_key and hasattr(st, "audio_input"):
@@ -234,7 +237,7 @@ def contact_form(conn, cfg, tid: int, case_id: int, actor: str, today: date, key
         ok = st.form_submit_button("儲存聯絡紀錄", type="primary", icon=":material/save:")
     if ok:
         try:
-            rid = K.log_contact(conn, tid, case_id, actor, ch or "電話", summary, result, intent=intent,
+            rid = K.log_contact(conn, tid, case_id, actor, ch or "電話", summary, result, intent=intent, contacted_at=when,
                                 token=st.session_state[tok_key], next_on=nxt if plan else None, next_note=note,
                                 today=today)
         except CaseError as e:
