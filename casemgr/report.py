@@ -85,6 +85,11 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
             "保留歷史原狀；補送核或註記處理方式")
 
     for c in conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage != ?", (tenant_id, LOST)):
+        if c["next_followup_on"] and c["stage"] != "簽約":     # 業務自排的下次跟進
+            nf = date.fromisoformat(c["next_followup_on"])
+            st = "已逾期" if nf < as_of else "今天到期" if nf == as_of else "已排定"
+            add(c, "下次跟進", nf, st, c["next_followup_note"] or "業務自排的跟進日",
+                "跟進後到「需求確認與補件」排下一次，或清除")
         if c["needs_review"]:
             add(c, "人工核對", "", "待處理", c["review_note"] or "歸案待確認", "確認新舊案、負責業務與窗口")
         if not c["contact_email"]:

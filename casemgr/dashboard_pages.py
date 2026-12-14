@@ -76,6 +76,19 @@ def _workbench(conn, cfg, tid, me, today):
     urgent = [t for t in todos if t["狀態"] in D.OVERDUE | D.DUE_TODAY or t["狀態"] in ("待處理", "待查核")]
 
     if is_sales:
+        from . import supervision as SV
+        rems = SV.open_reminders(conn, tid, name)
+        if rems:
+            st.subheader("主管提醒")
+            for r in rems:
+                with st.container(border=True):
+                    st.markdown(f"**{r['case_no']}　{r['company_name']}**")
+                    st.text(r["message"])
+                    c1, c2 = st.columns([4, 1], vertical_alignment="center")
+                    c1.caption(f"{r['sent_by']}・{r['sent_at'][:16]} UTC")
+                    if c2.button("已讀", key=f"ack_{r['id']}", type="primary"):
+                        SV.acknowledge(conn, tid, r["id"], name)
+                        st.rerun()
         st.subheader("今日待辦")
         st.caption(f"基準日 {today:%Y-%m-%d}｜逾期與今天到期的排在前面")
         urgent.sort(key=lambda t: (t["狀態"] not in D.OVERDUE, t["狀態"] not in D.DUE_TODAY, t["期限"] or "9999"))
@@ -142,7 +155,8 @@ def _workbench(conn, cfg, tid, me, today):
             st.dataframe(pd.DataFrame(items)[["責任人", "案號", "客戶", "事件", "狀態", "期限"]], width="stretch", hide_index=True)
             if st.button("立即寄出今日提醒", key="send_reminders"):
                 try:
-                    r = send_daily(conn, cfg, MailSettings.from_env(), tid, today, actor=name)
+                    from .app_settings import mail_settings
+                    r = send_daily(conn, cfg, mail_settings(conn), tid, today, actor=name)
                     st.success("；".join(f"{x['to']}：{x['status']}" for x in r.get("results", [])) or r.get("skipped", "完成"))
                 except Exception as e:  # noqa: BLE001
                     st.error(str(e))

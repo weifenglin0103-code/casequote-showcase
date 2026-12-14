@@ -398,6 +398,8 @@ def _system_status(conn) -> None:
             st.success(f"已寫入 {n} 個帳號。" if n else "Supabase 已有全部帳號，沒有需要寫入的。")
         except Exception as e:  # noqa: BLE001
             st.error(f"寫入失敗：{type(e).__name__}")
+    _gemini_check(secret)
+    _mail_admin(conn, secret)
     syncer = db_syncer()
     st.markdown("**資料庫備份**")
     if syncer.store is None:
@@ -416,6 +418,79 @@ def _system_status(conn) -> None:
             except Exception as e:  # noqa: BLE001
                 syncer.last_error = f"{type(e).__name__}: {e}"[:300]
                 st.error(f"備份失敗：{syncer.last_error}")
+
+
+def _gemini_check(secret) -> None:
+    """送一段固定字串給 Gemini，確認金鑰與模型可用（不送任何客戶資料）。"""
+    import time
+
+    from . import ai_extract as AX
+    st.markdown("**AI（Gemini）連線**")
+    key = secret("GEMINI_API_KEY")
+    model = secret("GEMINI_MODEL") or AX.DEFAULT_MODEL
+    if not key:
+        st.caption("Secrets 沒有 GEMINI_API_KEY，AI 功能不會出現。")
+        return
+    st.caption(f"設定的模型：{model}（找不到時自動改用 {'、'.join(AX.FALLBACK_MODELS)}）。測試只送固定字串。")
+    if st.button("測試 Gemini 連線", key="gm_check"):
+        t = time.monotonic()
+        try:
+            with st.spinner("測試中…"):
+                out = AX.call_gemini("請只回答 OK 兩個字母。", key, model, timeout=30, as_json=False)
+            used = AX._working.get(model, model)
+            st.success(f"連線正常：模型 {used}，回應「{out.strip()[:20]}」，耗時 {time.monotonic() - t:.1f} 秒。"
+                       + ("" if used == model else f"設定的 {model} 不能用，建議把 GEMINI_MODEL 改成 {used} 或刪掉。"))
+        except CaseError as e:
+            st.error(str(e))
+
+
+def _mail_admin(conn, secret) -> None:
+    """寄信模式（全系統）與各公司收信信箱。帳密仍放 Secrets，這裡只調開關與參數。"""
+    from . import app_settings as AS
+    from .mail_fetch import mask_address
+    st.markdown("**寄信模式**")
+    cur = AS.mail_settings(conn).mode
+    who = AS.updated(conn, "mail_mode")
+    st.caption("切到「測試」需要 SMTP 與 MAIL_TEST_TO；切到「正式」需要 SMTP 與 MAIL_FROM（都在 Secrets）。"
+               + (f"上次由 {who['updated_by']} 於 {who['updated_at']} UTC 修改。" if who else "目前沿用 Secrets 的 MAIL_MODE。"))
+    modes = list(AS.MAIL_MODES)
+    pick = st.radio("寄信模式", modes, index=modes.index(cur) if cur in modes else 0, horizontal=True,
+                    format_func=AS.MAIL_MODES.__getitem__, key="mail_mode_pick")
+    if pick == "live" and cur != "live":
+        st.warning("正式寄出會真的寄給客戶。")
+    if pick != cur and st.button("套用寄信模式", key="mail_mode_go", type="primary"):
+        try:
+            AS.set_mail_mode(conn, pick, A.ADMIN_NAME)
+            st.success(f"已切換為「{AS.MAIL_MODES[pick]}」。員工重新整理頁面後生效。")
+        except CaseError as e:
+            st.error(f"沒有切換：{e}")
+    st.markdown("**收信信箱**")
+    boxes = secret("mailboxes") or {}
+    tenants = conn.execute("SELECT id, code, name FROM tenants ORDER BY id").fetchall()
+    for t in tenants:
+        raw = boxes.get(t["code"]) if hasattr(boxes, "get") else None
+        with st.container(border=True):
+            box, why = AS.mailbox_for(conn, t["id"], raw)
+            base = raw if raw and raw.get("user") and raw.get("app_password") else None
+            st.markdown(f"**{t['name']}**（{t['code']}）" + (f"　{mask_address(str(base['user']))}" if base else ""))
+            if base is None:
+                st.caption(f"Secrets 尚未設定 [mailboxes.{t['code']}] 的 user 與 app_password，無法收信。")
+                continue
+            c1, c2, c3, c4 = st.columns([1, 2, 1, 1])
+            on = c1.toggle("收信", value=box is not None, key=f"mb_on_{t['id']}")
+            folder = c2.text_input("資料夾", value=AS.get(conn, "mailbox_folder", t["id"]) or str(base.get("folder") or "INBOX"),
+                                   key=f"mb_folder_{t['id']}")
+            days = c3.number_input("首次往回收（天）", 1, 60, int(AS.get(conn, "mailbox_days", t["id"]) or base.get("days") or 7),
+                                   key=f"mb_days_{t['id']}")
+            mins = c4.number_input("自動收信間隔（分，0＝關）", 0, 1440,
+                                   int(AS.auto_fetch_minutes(conn, t["id"], secret("AUTO_FETCH_MINUTES")) or 0),
+                                   key=f"mb_min_{t['id']}")
+            if st.button("儲存", key=f"mb_save_{t['id']}"):
+                try:
+                    AS.set_mailbox(conn, t["id"], on, folder, int(days), int(mins), A.ADMIN_NAME)
+                    st.success("已儲存。")
+                except CaseError as e:
+                    st.error(str(e))
 
 
 def _company_admin(conn) -> None:

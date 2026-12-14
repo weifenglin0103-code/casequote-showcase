@@ -314,6 +314,9 @@ def notifications(conn, cfg: Config, tenant_id: int, me: dict, as_of: date) -> l
          "level": "warning"},
     ]
     if mine:
+        from .supervision import open_reminders
+        out.insert(0, {"label": "主管提醒", "count": len(open_reminders(conn, tenant_id, name)), "page": "工作台",
+                       "level": "error"})
         out.append({"label": "摘要草稿待確認", "count": pending_count(conn, tenant_id, name), "page": "資料摘要",
                     "level": "info"})
     if role == ROLE_MANAGER:

@@ -185,6 +185,34 @@ CREATE TABLE IF NOT EXISTS followups (
     missing_fields TEXT NOT NULL,  -- JSON
     resolved_on TEXT
 );
+-- 主管督導：高風險標記（每案一筆）與給負責業務的站內提醒
+CREATE TABLE IF NOT EXISTS case_flags (
+    case_id INTEGER PRIMARY KEY REFERENCES cases(id),
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    high_risk INTEGER NOT NULL DEFAULT 0,
+    reason TEXT,
+    flagged_by TEXT,
+    flagged_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS case_reminders (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    recipient TEXT NOT NULL,       -- 送出當時的負責業務
+    message TEXT NOT NULL,
+    sent_by TEXT NOT NULL,
+    sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+    ack_at TEXT
+);
+-- 畫面上可調的系統設定（寄信模式、收信信箱開關等）；tenant_id=0 為全系統。密碼類一律留在 Secrets
+CREATE TABLE IF NOT EXISTS app_settings (
+    tenant_id INTEGER NOT NULL DEFAULT 0,
+    key TEXT NOT NULL,
+    value TEXT,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (tenant_id, key)
+);
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     tenant_id INTEGER NOT NULL REFERENCES tenants(id),
@@ -212,7 +240,8 @@ MIGRATIONS = {
               "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
     "sources": {"suspicious": "INTEGER NOT NULL DEFAULT 0", "suspicious_reason": "TEXT",
                 "sender": "TEXT"},   # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
-    "candidates": {"extractor": "TEXT"},   # 'AI'＝AI 建議值；空白＝規則或人工登錄
+    "candidates": {"extractor": "TEXT"},
+    "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT"},   # 業務自排的下次跟進日   # 'AI'＝AI 建議值；空白＝規則或人工登錄
 }
 
 

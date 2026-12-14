@@ -35,7 +35,8 @@ from casemgr.workflow import send_ai_followup, trial_followup_letter, trial_quot
 CFG = app_config()
 _PENDING_MAX = 50   # 待歸案畫面一次最多顯示幾筆（每筆都要即時算建議）
 conn = get_conn()
-MAIL = MailSettings.from_env()
+from casemgr.app_settings import mail_settings as _mail_settings
+MAIL = _mail_settings(conn)
 
 # ---------- 登入：身分與所屬公司只認帳號 ----------
 _codes = [t["code"] for t in CFG.tenants]
@@ -242,9 +243,10 @@ if not st.session_state.get(_auto_key):
         _msg = AUTO.run_reminders(conn, CFG, MAIL, TID, CFG.common.base_date or date.today(), secret("AUTO_REMINDERS"))
         if _msg:
             st.toast(_msg, icon=":material/notifications:")
+        from casemgr import app_settings as _AS
         _boxes = secret("mailboxes") or {}
-        _box = _MF.Mailbox.from_secret(_boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
-        _msg = AUTO.run_fetch(conn, CFG, TID, _box, secret("AUTO_FETCH_MINUTES"), today)
+        _box, _ = _AS.mailbox_for(conn, TID, _boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
+        _msg = AUTO.run_fetch(conn, CFG, TID, _box, _AS.auto_fetch_minutes(conn, TID, secret("AUTO_FETCH_MINUTES")), today)
         if _msg:
             st.toast(_msg, icon=":material/mail:")
     except Exception as e:  # noqa: BLE001  自動執行失敗不影響使用
@@ -258,6 +260,8 @@ if page in dashboard_pages.PAGES:
 # ---------- 案件總覽 ----------
 if page == "案件總覽":
     rows = conn.execute("SELECT * FROM cases WHERE tenant_id=? ORDER BY id DESC", (TID,)).fetchall()
+    from casemgr import supervision as SV
+    _flags = SV.flags(conn, TID)
     data = []
     for r in rows:
         miss = C.missing_items(conn, CFG, TID, r["id"])
@@ -266,7 +270,9 @@ if page == "案件總覽":
                      "負責業務": r["owner"] or "", "階段": r["stage"], "資料完整度": status,
                      "待補": sum(m["status"] == "待補" for m in miss),
                      "待確認": sum(m["status"] == "待確認" for m in miss),
-                     "人工核對": r["review_note"] or ("" if not r["needs_review"] else "待核對")})
+                     "人工核對": r["review_note"] or ("" if not r["needs_review"] else "待核對"),
+                     "督導": "高風險" if r["id"] in _flags else "",
+                     "下次跟進": r["next_followup_on"] or ""})
     review = [r for r in rows if r["needs_review"]]
     for column, (label, value) in zip(st.columns(4), [
         ("案件總數", len(rows)),
@@ -320,6 +326,36 @@ if page == "案件總覽":
                     st.success(f"已由 {old or '未指派'} 改派給 {ro}。")
                 except C.CaseError as e:
                     st.error(str(e))
+        with st.expander("督導與提醒", icon=":material/flag:"):
+            st.caption("標記高風險會顯示在案件總覽與案件頁；提醒會出現在負責業務的通知與工作台，業務按「已讀」才算收到。")
+            sc = st.selectbox("案件", [dict(r) for r in rows], key="sv_case",
+                              format_func=lambda r: safe_text(f"{r['case_no']} {r['company_name']}（{r['owner'] or '未指派'}）"
+                                                              + ("　高風險" if r["id"] in _flags else "")))
+            cur = _flags.get(sc["id"])
+            risk = st.checkbox("高風險", value=bool(cur), key=f"sv_risk_{sc['id']}")
+            why = st.text_input("標記原因", value=(cur or {}).get("reason") or "", key=f"sv_why_{sc['id']}",
+                                placeholder="例如：客戶預算砍半、競爭對手報價較低")
+            if st.button("儲存標記", key="sv_flag"):
+                try:
+                    SV.set_flag(conn, TID, sc["id"], risk, why, ACTOR, me["role"])
+                    st.success("已儲存案件標記。")
+                    st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
+            st.divider()
+            msg = st.text_area(f"提醒負責人：{sc['owner'] or '（未指派）'}", key=f"sv_msg_{sc['id']}", max_chars=SV.MAX_REMINDER,
+                               placeholder="例如：客戶週五前要回覆預算，請今天先電話確認")
+            if st.button("送出提醒", key="sv_send", type="primary"):
+                try:
+                    SV.send_reminder(conn, TID, sc["id"], msg, ACTOR, me["role"])
+                    st.success("已送出站內提醒。")
+                except C.CaseError as e:
+                    st.error(str(e))
+            hist = SV.case_reminders(conn, TID, sc["id"])
+            if hist:
+                st.dataframe(pd.DataFrame([{"送出": h["sent_at"][:16], "提醒人": h["sent_by"], "收件": h["recipient"],
+                                            "內容": h["message"], "已讀": (h["ack_at"] or "")[:16] or "未讀"} for h in hist]),
+                             hide_index=True, width="stretch")
         with st.expander("維護公司別名"):
             a = st.text_input("別名"); c = st.text_input("正式公司名稱")
             if st.button("新增別名") and a and c:
@@ -422,6 +458,34 @@ elif page == "新增來源":
 elif page == "需求確認與補件":
     case = case_picker("rq")
     RO = not DG.is_owner(conn, TID, case["id"], ACTOR)    # 非負責業務（主管）只能看
+    from casemgr import supervision as SV
+    _flag = SV.flags(conn, TID).get(case["id"])
+    if _flag:
+        st.error(f"主管標記為高風險：{_flag['reason']}（{_flag['flagged_by']}）", icon=":material/flag:")
+    for _r in SV.open_reminders(conn, TID, ACTOR):
+        if _r["case_id"] == case["id"]:
+            c1, c2 = st.columns([5, 1], vertical_alignment="center")
+            c1.warning(f"{_r['sent_by']} 提醒：{_r['message']}", icon=":material/campaign:")
+            if c2.button("已讀", key=f"ack_case_{_r['id']}"):
+                SV.acknowledge(conn, TID, _r["id"], ACTOR)
+                st.rerun()
+    if not RO:
+        with st.expander("下次跟進" + (f"：{case['next_followup_on']}" if case["next_followup_on"] else "（未排）"),
+                         icon=":material/event:"):
+            _d = st.date_input("下次跟進日", value=date.fromisoformat(case["next_followup_on"]) if case["next_followup_on"] else None,
+                               min_value=today, key=f"nf_d_{case['id']}")
+            _n = st.text_input("要做什麼", value=case["next_followup_note"] or "", key=f"nf_n_{case['id']}",
+                               placeholder="例如：電話確認預算", max_chars=200)
+            c1, c2 = st.columns(2)
+            if c1.button("儲存", key=f"nf_s_{case['id']}", type="primary"):
+                try:
+                    SV.set_next_followup(conn, TID, case["id"], _d, _n, ACTOR, today); st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
+            if case["next_followup_on"] and c2.button("清除", key=f"nf_c_{case['id']}"):
+                SV.set_next_followup(conn, TID, case["id"], None, "", ACTOR, today); st.rerun()
+    elif case["next_followup_on"]:
+        st.caption(f"下次跟進：{case['next_followup_on']}　{case['next_followup_note'] or ''}")
     if RO:
         st.info(f"需求確認與補件由負責業務「{case['owner'] or '未指定'}」處理，你在這頁只能檢視。"
                 "要換人處理，請到「案件總覽」的「改派負責業務」。", icon=":material/visibility:")
@@ -464,22 +528,27 @@ elif page == "需求確認與補件":
                         st.info("本案沒有登記信箱，請改用電話跟進。")
                     elif not DG.is_owner(conn, TID, case["id"], ACTOR):
                         st.caption("只有負責業務可以寄出跟進信。")
-                    elif st.button("試寄到測試信箱", key=f"fu_trial_{case['id']}"):
-                        show_trial(trial_text, conn, MAIL, TID, case["id"], "跟進信", subj, body, ACTOR,
-                                   [case["contact_email"]])
-                    elif st.button("寄給客戶", key=f"fu_send_{case['id']}", type="primary"):
-                        try:
-                            r = send_ai_followup(conn, CFG, MAIL, TID, case["id"], subj, body, today, ACTOR)
-                            if r["status"] == "已寄出":
-                                st.success(f"已寄出，追問期限 {r.get('due_on')}。")
-                            elif r["status"] == PREVIEW:
-                                st.warning("寄信模式是 dryrun：只存成預覽，尚未寄出。")
-                            elif r["status"] == "已寄過":
-                                st.info("同一份內容已經寄過。")
-                            else:
-                                st.warning(f"{r['status']}：{r.get('error') or ''}")
-                        except C.CaseError as e:
-                            st.error(str(e))
+                    else:
+                        _nf = st.date_input("寄出後下次跟進（選填）", value=None, min_value=today,
+                                            key=f"fu_nf_{case['id']}")
+                        if st.button("試寄到測試信箱", key=f"fu_trial_{case['id']}"):
+                            show_trial(trial_text, conn, MAIL, TID, case["id"], "跟進信", subj, body, ACTOR,
+                                       [case["contact_email"]])
+                        elif st.button("寄給客戶", key=f"fu_send_{case['id']}", type="primary"):
+                            try:
+                                r = send_ai_followup(conn, CFG, MAIL, TID, case["id"], subj, body, today, ACTOR)
+                                if _nf and r["status"] in ("已寄出", PREVIEW):
+                                    SV.set_next_followup(conn, TID, case["id"], _nf, "跟進信寄出後跟進", ACTOR, today)
+                                if r["status"] == "已寄出":
+                                    st.success(f"已寄出，追問期限 {r.get('due_on')}。")
+                                elif r["status"] == PREVIEW:
+                                    st.warning("寄信模式是 dryrun：只存成預覽，尚未寄出。")
+                                elif r["status"] == "已寄過":
+                                    st.info("同一份內容已經寄過。")
+                                else:
+                                    st.warning(f"{r['status']}：{r.get('error') or ''}")
+                            except C.CaseError as e:
+                                st.error(str(e))
     if gemini_key:
         with st.expander("AI 擷取建議值（Gemini）", icon=":material/auto_awesome:"):
             st.caption("對本案還沒跑過的來源請 AI 找需求值。只會新增「建議值」，每個值都附逐字原句，仍要你逐欄確認；"
@@ -549,11 +618,14 @@ elif page == "需求確認與補件":
         st.text_area("內容", letter["body"], height=220, disabled=RO)
     if letter["items"] and not letter["phone_todo"] and not RO:
         sent_on = st.date_input("補件信寄出日", value=today)
+        nf_after = st.date_input("寄出後下次跟進（選填）", value=None, min_value=today, key=f"nf_after_{case['id']}")
         if st.button("試寄補件信到測試信箱", key="trial_letter"):
             show_trial(trial_followup_letter, conn, CFG, MAIL, TID, case["id"], ACTOR)
         if st.button("寄出補件信"):
             try:
                 r = send_followup(conn, CFG, MAIL, TID, case["id"], sent_on, ACTOR)
+                if nf_after and r["status"] in ("已寄出", PREVIEW):
+                    SV.set_next_followup(conn, TID, case["id"], nf_after, "補件信寄出後跟進", ACTOR, today)
                 if r["status"] == "已寄出":
                     st.success(f"已寄出（投遞：{', '.join(r['delivered_to'])}），追問期限 {r['due_on']}")
                 elif r["status"] == PREVIEW:
@@ -887,11 +959,12 @@ elif page == "素材匯入":
     st.caption("文字檔的來源類型與日期會從檔名與內容判斷（筆記_業務_MMDD.txt、錄音_MMDD_HHMM.txt、「錄音日期：」）。"
                "可直接上傳題目的素材 zip，只會匯入資料夾名稱與目前公司相同的檔案。")
     from casemgr import mail_fetch as MF
+    from casemgr import app_settings as _AS
     _boxes = secret("mailboxes") or {}
-    box = MF.Mailbox.from_secret(_boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
+    box, _why = _AS.mailbox_for(conn, TID, _boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
     with st.container(border=True):
         if box is None:
-            st.caption("公司信箱自動收信：尚未設定（Secrets 的 [mailboxes." + tenant["code"] + "]）。")
+            st.caption(f"公司信箱自動收信：未啟用（{_why}）。")
         else:
             st.markdown(f"**公司信箱自動收信**　{MF.mask_address(box.user)}／{box.folder}")
             last = conn.execute("SELECT at, detail FROM events WHERE tenant_id=? AND kind=? ORDER BY id DESC LIMIT 1",
