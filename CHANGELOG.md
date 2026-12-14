@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **10:38** — **改派只能派給業務；總經理可停用自己公司下屬帳號（業務主管、業務），停用會清除未用邀請碼；管理後台開通、拒絕、停用改為同步到 Supabase** — Claude (`545c7ae`)
+  - 異動檔案：`casemgr/auth.py`, `casemgr/cases.py`, `casemgr/dashboard_pages.py`, `casemgr/invite_ui.py`, `casemgr/invites.py`, `casemgr/login_page.py`, `casemgr/workspace.py`, `tests/test_invites.py`, `tests/test_search.py`
 - **10:34** — **改派只能派給業務或業務主管，總經理不承接個案（畫面與後端都擋）** — Claude (`2e07929`)
   - 異動檔案：`casemgr/cases.py`, `casemgr/workspace.py`, `tests/test_search.py`
 - **10:31** — **修正案件總覽「改派負責業務」TypeError：選單選項改用 dict（sqlite3.Row 無法被 Streamlit 深拷貝）** — Claude (`8e8275b`)
