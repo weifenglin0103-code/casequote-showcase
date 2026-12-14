@@ -41,3 +41,28 @@ def invite_panel(conn, issuer: dict, tenant_id: Optional[int] = None, key: str =
         if st.button("我已記下，隱藏邀請碼", key=f"{key}_hide"):
             st.session_state.pop(f"{key}_shown", None)
             st.rerun()
+
+
+def revoke_panel(conn, issuer: dict, tenant_id: int, key: str = "rv") -> None:
+    """總經理停用自己公司下屬的帳號（離職、帳號外流時用）。"""
+    rows = [r for r in I.staff_overview(conn, tenant_id) if r["帳號狀態"] != "未開通"]
+    ok = {r["id"] for r in conn.execute("SELECT * FROM staff WHERE tenant_id=?", (tenant_id,)) if I.can_issue(issuer, r)}
+    rows = [r for r in rows if r["id"] in ok]
+    st.markdown("**停用帳號**")
+    st.caption("停用後立即無法登入，所有裝置的記住登入一併失效；案件、報價與紀錄都保留。"
+               "要恢復請重新產生邀請碼。離職人員的案件記得先到「案件總覽」改派。")
+    if not rows:
+        st.caption("目前沒有可停用的下屬帳號。")
+        return
+    pick = st.selectbox("要停用的人員", rows, key=f"{key}_pick",
+                        format_func=lambda r: f"{r['職等']}｜{r['姓名']}（{r['信箱']}）")
+    sure = st.checkbox(f"我確定要停用 {pick['姓名']} 的帳號", key=f"{key}_sure_{pick['id']}")
+    if st.button("停用帳號", key=f"{key}_go", disabled=not sure):
+        try:
+            I.revoke_account(conn, pick["id"], issuer)
+            warn = save_staff(conn, pick["id"])
+            if warn:
+                st.warning(warn)
+            st.success(f"已停用 {pick['姓名']} 的帳號。")
+        except CaseError as e:
+            st.error(str(e))

@@ -424,7 +424,7 @@ def resolve_review(conn, tenant_id: int, case_id: int, actor: str, owner: str = 
     conn.commit()
 
 
-ASSIGNABLE_ROLES = ("業務", "業務主管")     # 總經理不承接個案
+ASSIGNABLE_ROLES = ("業務",)     # 主管與總經理不承接個案
 
 
 def reassign_owner(conn, tenant_id: int, case_id: int, new_owner: str, actor: str, reason: str) -> str:

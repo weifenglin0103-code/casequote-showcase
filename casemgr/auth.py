@@ -176,8 +176,8 @@ def remove_account(conn: sqlite3.Connection, staff_id: int, actor: str = ADMIN_N
     """拒絕申請或停用帳號。清除後該人員可以重新註冊（忘記密碼也用這個方式）。"""
     row = _account(conn, staff_id)
     kind = "拒絕帳號申請" if row["account_status"] == PENDING else "停用帳號"
-    conn.execute("UPDATE staff SET username=NULL, password_hash=NULL, account_status=NULL, account_requested_at=NULL"
-                 " WHERE id=?", (staff_id,))
+    conn.execute("UPDATE staff SET username=NULL, password_hash=NULL, account_status=NULL, account_requested_at=NULL,"
+                 " invite_hash=NULL, invite_expires_at=NULL WHERE id=?", (staff_id,))
     log_event(conn, row["tenant_id"], None, kind, actor, staff=row["name"], username=row["username"])
     conn.commit()
 

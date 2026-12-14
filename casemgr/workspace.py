@@ -308,12 +308,11 @@ if page == "案件總覽":
         with st.expander("改派負責業務", icon=":material/swap_horiz:"):
             st.caption("報價、摘要、待辦都跟著案件轉給新負責人；原負責人之後看不到這個案件。改派會記在異動紀錄。")
             staff_names = [r[0] for r in conn.execute(
-                "SELECT name FROM staff WHERE tenant_id=? AND active=1 AND role IN (?, ?)"
-                " ORDER BY role='業務主管', id", (TID, *C.ASSIGNABLE_ROLES))]
+                "SELECT name FROM staff WHERE tenant_id=? AND active=1 AND role=? ORDER BY id", (TID, C.ASSIGNABLE_ROLES[0]))]
             rc = st.selectbox("案件", [dict(r) for r in rows], key="ra_case",
                               format_func=lambda r: safe_text(f"{r['case_no']} {r['company_name']}（{r['owner'] or '未指派'}）"))
             ro = st.selectbox("新負責業務", staff_names, key="ra_owner",
-                              help="可派給業務或業務主管；總經理不承接個案。")
+                              help="只能派給業務；主管與總經理不承接個案。")
             rr = st.text_input("改派理由", key="ra_reason", placeholder="例如：原負責人休假、客戶指定窗口")
             if st.button("改派", key="ra_go"):
                 try:

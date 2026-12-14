@@ -69,6 +69,19 @@ def issue_invite(conn: sqlite3.Connection, staff_id: int, issuer: dict) -> tuple
     return code, expires
 
 
+def revoke_account(conn: sqlite3.Connection, staff_id: int, issuer: dict) -> None:
+    """總經理（或管理者）停用下屬帳號：清掉帳號、密碼與未使用的邀請碼，所有裝置的記住登入一併失效。
+    要再登入須重新發邀請碼。業務主管不能停用帳號。"""
+    row = conn.execute("SELECT * FROM staff WHERE id=?", (staff_id,)).fetchone()
+    if row is None:
+        raise CaseError("找不到此人員")
+    if not (issuer.get("admin") or issuer.get("role") == "總經理" and can_issue(issuer, row)):
+        raise CaseError("只有總經理能停用自己公司下屬的帳號；總經理帳號請由管理者停用")
+    if not row["account_status"]:
+        raise CaseError("此人員目前沒有帳號")
+    A.remove_account(conn, staff_id, issuer.get("name") or A.ADMIN_NAME)
+
+
 def _free_username(conn: sqlite3.Connection, email: str, staff_id: int) -> str:
     local = A.normalize_username(email.split("@", 1)[0])
     base = "".join(ch for ch in local if ch.isascii() and (ch.isalnum() or ch in "_.-"))[:28]

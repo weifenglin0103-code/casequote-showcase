@@ -257,6 +257,8 @@ def render_admin(conn, admin_hash: Optional[str]) -> None:
 def _account_list(conn) -> None:
     pending = A.list_accounts(conn, A.PENDING)
     active = A.list_accounts(conn, A.ACTIVE)
+    if st.session_state.get("admin_sync_warn"):
+        st.warning(st.session_state.pop("admin_sync_warn"))
     invites, requests, accounts, companies, status = st.tabs(
         ["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態"])
     with invites:
@@ -274,9 +276,9 @@ def _account_list(conn) -> None:
                 approve, reject = st.columns(2)
                 key = f"{a['staff_id']}_{a['username']}"
                 if approve.button("開通", type="primary", key=f"ok_{key}"):
-                    _act(lambda: A.approve_account(conn, a["staff_id"], a["username"]))
+                    _act(lambda: A.approve_account(conn, a["staff_id"], a["username"]), conn, a["staff_id"])
                 if reject.button("拒絕", key=f"no_{key}"):
-                    _act(lambda: A.remove_account(conn, a["staff_id"]))
+                    _act(lambda: A.remove_account(conn, a["staff_id"]), conn, a["staff_id"])
     with accounts:
         if not active:
             st.info("目前沒有已開通的帳號。")
@@ -287,7 +289,7 @@ def _account_list(conn) -> None:
                 note = "" if a["active"] else "　已離職，不能登入"
                 details.caption(f"帳號：{a['username']}{note}")
                 if action.button("停用", key=f"rm_{a['staff_id']}_{a['username']}"):
-                    _act(lambda: A.remove_account(conn, a["staff_id"]))
+                    _act(lambda: A.remove_account(conn, a["staff_id"]), conn, a["staff_id"])
     with companies:
         _company_admin(conn)
     with status:
@@ -562,10 +564,14 @@ def _edit_tenant(conn, cfg, industries, counts) -> None:
                 st.error(f"沒有停用：{e}")
 
 
-def _act(action) -> None:
+def _act(action, conn=None, staff_id=None) -> None:
     try:
         action()
     except CaseError as e:
         st.error(str(e))
     else:
+        if staff_id is not None:          # 帳號變動同步到 Supabase，否則 App 重啟時會被雲端舊資料蓋回
+            warn = save_staff(conn, staff_id)
+            if warn:
+                st.session_state["admin_sync_warn"] = warn
         st.rerun()

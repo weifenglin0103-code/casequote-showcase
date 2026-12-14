@@ -59,6 +59,10 @@ def test_reassign_owner_moves_visibility(ctx):
     if gm:
         with pytest.raises(C.CaseError, match="不能派給總經理"):
             C.reassign_owner(c, tid, a, gm[0], "主管", "x")
+    mgr = c.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務主管'", (tid,)).fetchone()
+    if mgr:
+        with pytest.raises(C.CaseError, match="不能派給業務主管"):
+            C.reassign_owner(c, tid, a, mgr[0], "主管", "x")
     with pytest.raises(C.CaseError, match="理由"):
         C.reassign_owner(c, tid, a, new, "主管", " ")
     with pytest.raises(C.CaseError, match="在職"):

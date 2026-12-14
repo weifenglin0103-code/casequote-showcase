@@ -117,3 +117,19 @@ def test_issue_only_downward():
     assert I.can_issue(gm, t("業務主管")) and I.can_issue(gm, t("業務"))
     assert not I.can_issue(gm, t("總經理")) and not I.can_issue(gm, t("業務", 2))
     assert I.can_issue({"admin": True}, t("總經理"))
+
+
+def test_gm_revokes_subordinates_only(conn):
+    s = staff(conn, "業務A")
+    code, _ = I.issue_invite(conn, s["id"], ADMIN)
+    I.redeem_invite(conn, s["email"], code, "my-new-pass-1")
+    mgr = {"role": "業務主管", "tenant_id": s["tenant_id"], "name": "主管A"}
+    with pytest.raises(C.CaseError, match="只有總經理"):
+        I.revoke_account(conn, s["id"], mgr)
+    with pytest.raises(C.CaseError, match="只有總經理"):
+        I.revoke_account(conn, s["id"], {"role": "總經理", "tenant_id": s["tenant_id"] + 99, "name": "x"})
+    I.revoke_account(conn, s["id"], {"role": "總經理", "tenant_id": s["tenant_id"], "name": "總經理X"})
+    row = conn.execute("SELECT * FROM staff WHERE id=?", (s["id"],)).fetchone()
+    assert row["password_hash"] is None and row["account_status"] is None and row["invite_hash"] is None
+    with pytest.raises(C.CaseError, match="沒有帳號"):
+        I.revoke_account(conn, s["id"], ADMIN)

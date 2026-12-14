@@ -128,6 +128,10 @@ def _workbench(conn, cfg, tid, me, today):
                        ("業務主管與總經理的帳號由總經理或管理者開通。" if role == D.ROLE_MANAGER else "總經理帳號由管理者開通。"))
             from .invite_ui import invite_panel
             invite_panel(conn, {"role": role, "tenant_id": me["tenant_id"], "name": name}, tid, key="mgr_inv")
+            if role == D.ROLE_GM:
+                from .invite_ui import revoke_panel
+                st.divider()
+                revoke_panel(conn, {"role": role, "tenant_id": me["tenant_id"], "name": name}, tid, key="gm_rv")
     with st.expander("每日到期提醒"):
         items = due_items(conn, cfg, tid, today)
         st.caption("每天由排程（npm run reminders）寄給負責業務，並寄彙總給業務主管；週末與假日不寄，"
