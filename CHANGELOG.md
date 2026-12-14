@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **10:49** — **AI 擷取加速：各來源並行送出（最多 4 個）、預設低思考等級（模型不支援時自動拿掉）** — Claude (`4d49e88`)
+  - 異動檔案：`casemgr/ai_extract.py`
 - **10:44** — **Gemini 模型 404 時自動改用可用模型並記住；預設改 gemini-3.8-flash；錯誤訊息顯示模型名稱** — Claude (`dfae675`)
   - 異動檔案：`README.md`, `casemgr/ai_extract.py`, `casemgr/workspace.py`, `tests/test_ai_extract.py`
 - **10:38** — **改派只能派給業務；總經理可停用自己公司下屬帳號（業務主管、業務），停用會清除未用邀請碼；管理後台開通、拒絕、停用改為同步到 Supabase** — Claude (`545c7ae`)
