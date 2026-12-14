@@ -13,6 +13,8 @@ from casemgr import ai_quota as AQ
 from casemgr import auth as A
 from casemgr import cases as C
 from casemgr import dashboard_pages, login_page
+from casemgr import todo_ui as TU
+from casemgr import workdate as WD
 from casemgr.config import CONFIG_DIR, load_config, pending_items
 from casemgr.pricing import PricingError, budget_position, calculate_quote, required_approvals
 from casemgr.backup import make_backup
@@ -24,10 +26,10 @@ from casemgr.ingest import (assign_source, case_sources, cases_signature, ingest
                             unassign_source, unassigned_source_ids, unassigned_sources)
 from casemgr.xlsx_config import validate_and_save, validate_and_save_tenants
 from casemgr.documents import build_quote_docx, build_quote_pdf, build_quote_xlsx, customer_quote_data
-from casemgr.mailer import DEFERRED, PREVIEW, MailSettings
+from casemgr.mailer import DEFERRED, PREVIEW
 from casemgr.quotes import (approve_quote, approver_role_for, pending_for, pending_role, save_quote_version,
                             sendable_problems)
-from casemgr.report import render_report_html, send_weekly_report, todo_items, weekly_report
+from casemgr.report import render_report_html, send_weekly_report, weekly_report
 from casemgr.runtime import app_config, get_conn, secret
 from casemgr.ui import page_heading
 from casemgr.workflow import send_ai_followup, trial_followup_letter, trial_quote, trial_text, resolve_uncertain, send_followup, send_quote
@@ -72,6 +74,7 @@ PENDING = pending_items(CFG)
 WORKSPACE = {
     "我的工作": dashboard_pages.PAGES,
     "案件與報價": {
+        "案件頁": ("work", "一個畫面看案件全貌：客戶、階段、下一步，以及需求、溝通、報價、附件與歷程。"),
         "案件總覽": ("dashboard", "掌握案件進度、待補資料與需要人工核對的案件。"),
         "登錄單筆來源": ("add_notes", "登錄新詢價，或將來信、逐字稿與業務筆記歸入既有案件。"),
         "需求確認與補件": ("fact_check", "確認需求依據、處理資料衝突，並向客戶追補缺漏。"),
@@ -146,8 +149,8 @@ def forget(*keys):
         st.session_state.pop(k, None)
 
 
-CASE_PAGES = ("需求確認與補件", "資料摘要", "報價試算")
-PICKER_KEYS = ("rq", "dg", "qt")
+CASE_PAGES = ("案件頁", "需求確認與補件", "資料摘要", "報價試算")
+PICKER_KEYS = ("rq", "dg", "qt", "cp")
 
 
 def focus_case(case_id):
@@ -157,9 +160,12 @@ def focus_case(case_id):
     for k in PICKER_KEYS:
         st.session_state.pop(k, None)
     if st.session_state.get("workspace_page") not in CASE_PAGES:
-        st.session_state["workspace_page"] = "需求確認與補件"
+        st.session_state["workspace_page"] = "案件頁"
+        st.session_state["case_tab"] = "總覽"
 
 
+WORK_TODAY = WD.work_today(conn, CFG)
+DEMO_DATE = WD.is_demo(conn, CFG)
 page = st.session_state.get("workspace_page", "工作台")
 if not any(page in pages for pages in WORKSPACE.values()):
     page = st.session_state["workspace_page"] = "工作台"
@@ -169,14 +175,18 @@ with st.sidebar:
     with st.container(border=True):
         st.markdown(f"**{tenant['name']}**")
         st.caption(f"{me['name']} · {me['role']}")
-    _notes = dashboard_pages.D.notifications(conn, CFG, TID, me, CFG.common.base_date or date.today())
+    _notes = dashboard_pages.D.notifications(conn, CFG, TID, me, WORK_TODAY)
     if _notes:
         with st.container(border=True):
             st.caption(f"通知 · {sum(n['count'] for n in _notes)}")
             _icon = {"error": ":material/error:", "warning": ":material/schedule:", "info": ":material/info:"}
             for i, n in enumerate(_notes):
-                st.button(f"{n['label']}　{n['count']}", key=f"note_{i}", icon=_icon[n["level"]], type="tertiary",
-                          width="stretch", on_click=open_page, args=(n["page"],))
+                if n.get("filter"):
+                    st.button(f"{n['label']}　{n['count']}", key=f"note_{i}", icon=_icon[n["level"]], type="tertiary",
+                              width="stretch", on_click=TU.open_filter, args=(n["filter"],))
+                else:
+                    st.button(f"{n['label']}　{n['count']}", key=f"note_{i}", icon=_icon[n["level"]], type="tertiary",
+                              width="stretch", on_click=open_page, args=(n["page"],))
     found_q = st.text_input("搜尋案件", key="global_search", placeholder="案件編號、客戶、信箱、窗口…",
                             label_visibility="collapsed", icon=":material/search:")
     if found_q:
@@ -194,9 +204,13 @@ with st.sidebar:
             st.button(label, key=f"nav_{name}", icon=f":material/{icon}:", width="stretch",
                       type="primary" if page == name else "tertiary", on_click=open_page, args=(name,),
                       help=f"{n_mine} 份報價等候你簽核" if label != name else None)
+    if DEMO_DATE:
+        st.warning(f"展示模擬日期：{WORK_TODAY:%Y-%m-%d}　\n實際今天 {WD.real_today():%Y-%m-%d}", icon=":material/event:")
     with st.expander("工作環境"):
-        today = st.date_input("工作基準日", value=CFG.common.base_date or date.today(),
-                              help="可切換日期以回看當日的期限與週報。")
+        today = st.date_input("工作基準日", value=WORK_TODAY, key="work_day",
+                              help=("展示版使用模擬日期；正式版依公司時區（" + WD.tz_name() + "）取今天。"
+                                    "可暫時切換日期回看當日的期限與週報。"))
+        st.caption("日期模式 · " + WD.MODES[WD.mode(conn, CFG)])
         mail_label = {"dryrun": "僅預覽（保存成 .eml）", "test": f"測試（改寄 {MAIL.test_to}）",
                       "live": "正式寄送"}.get(MAIL.mode, MAIL.mode)
         st.caption(f"寄信模式 · {mail_label}")
@@ -208,6 +222,29 @@ with st.sidebar:
             del st.session_state[key]
         st.session_state["_clear_cookie"] = True
         st.rerun()
+
+# ---------- 手機：常用導覽固定在底部（寬度 640px 以下才顯示） ----------
+st.html("""<style>
+.st-key-bottom_nav { display: none; }
+.st-key-case_header { position: sticky; top: 3.2rem; z-index: 20; background: var(--background-color, inherit); }
+@media (max-width: 640px) {
+  .st-key-bottom_nav { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); gap: 4px;
+    background: var(--cq-surface, #fff); border-top: 1px solid rgba(128,128,128,.25); }
+  [data-cq-theme="dark"] .st-key-bottom_nav { background: #10141c; }
+  .st-key-bottom_nav button { min-height: 44px; padding: 2px 4px; font-size: 12px; }
+  .stMainBlockContainer, .block-container { padding-bottom: 96px !important; padding-left: .8rem; padding-right: .8rem; }
+  .st-key-case_header { top: 2.8rem; }
+  .stButton button { min-height: 44px; }
+}
+</style>""")
+with st.container(key="bottom_nav", horizontal=True):
+    for _n, _i in (("工作台", "space_dashboard"), ("待辦與期限", "event_upcoming"), ("案件頁", "work"),
+                   ("案件看板", "view_kanban"), ("報價試算", "calculate")):
+        if any(_n in _p for _p in WORKSPACE.values()):
+            st.button({"待辦與期限": "待辦", "案件頁": "案件", "案件看板": "看板", "報價試算": "報價"}.get(_n, _n),
+                      key=f"bn_{_n}", icon=f":material/{_i}:", width="stretch",
+                      type="primary" if page == _n else "tertiary", on_click=open_page, args=(_n,))
 
 section = next(group for group, pages in WORKSPACE.items() if page in pages)
 page_heading(page, WORKSPACE[section][page][1], section)
@@ -238,9 +275,8 @@ _auto_key = f"_auto_done_{TID}_{today}"
 if not st.session_state.get(_auto_key):
     st.session_state[_auto_key] = True          # 每個登入階段只檢查一次，換頁不重跑
     from casemgr import autorun as AUTO
-    from casemgr import mail_fetch as _MF
     try:
-        _msg = AUTO.run_reminders(conn, CFG, MAIL, TID, CFG.common.base_date or date.today(), secret("AUTO_REMINDERS"))
+        _msg = AUTO.run_reminders(conn, CFG, MAIL, TID, WORK_TODAY, secret("AUTO_REMINDERS"))
         if _msg:
             st.toast(_msg, icon=":material/notifications:")
         from casemgr import app_settings as _AS
@@ -255,6 +291,12 @@ if not st.session_state.get(_auto_key):
 # ---------- 工作台、看板、客戶主檔、行事曆與甘特圖 ----------
 if page in dashboard_pages.PAGES:
     dashboard_pages.render(page, conn, CFG, TID, me, today)
+    st.stop()
+
+# ---------- 案件頁 ----------
+if page == "案件頁":
+    from casemgr import case_page
+    case_page.render(conn, CFG, TID, me, today, IS_SALES, case_picker, GEMINI_KEY, GEMINI_MODEL)
     st.stop()
 
 # ---------- 案件總覽 ----------
@@ -807,6 +849,78 @@ elif page == "報價試算":
     st.caption(f"{ind.name} 設定：管理費率 {pct(ind.mgmt_fee_rate)}、目標毛利 {pct(ind.target_margin)}、"
                f"底價毛利 {pct(ind.min_margin)}、稅率 {CFG.common.tax_rate:.0%}")
     seed_key = f"items_seed_{case['id']}"
+    from casemgr import quote_tools as QT
+    TU.back_button("qt_back")
+    _rej = QT.latest_rejection(conn, TID, case["id"])
+    if _rej:
+        st.error(f"v{_rej['version']} 被 {_rej['approver']}（{_rej['role']}）退回：{_rej['note']}"
+                 + (f"\n\n請修改：**{'、'.join(_rej['labels'])}**" if _rej["labels"] else ""), icon=":material/undo:")
+
+    def _load_base(base, label):
+        rows = []
+        notes = base.get("notes", {})
+        lab = {}
+        for qv in QT.versions(conn, TID, case["id"]):
+            for it in QT.items_of(qv):
+                lab.setdefault(it["code"], (it["label"], it["amount"]))
+        src_items = {}
+        if base.get("_quote_id"):
+            src_items = {i["code"]: i for i in QT.items_of(get_quote_row(base["_quote_id"]))}
+        if base.get("rows"):
+            src_items = {r["代碼"]: {"label": r["項目"], "amount": r["金額"]} for r in base["rows"]}
+        for c in base["codes"]:
+            it = src_items.get(c)
+            rows.append({"代碼": c, "項目": it["label"] if it else lab.get(c, (c, 0))[0],
+                         "金額": int(it["amount"]) if it else int(lab.get(c, ("", 0))[1])})
+        st.session_state[seed_key] = pd.DataFrame(rows or [{"代碼": "item1", "項目": "", "金額": 0}])
+        st.session_state[seed_key + "_notes"] = notes
+        st.session_state[seed_key + "_v"] = st.session_state.get(seed_key + "_v", 0) + 1
+        st.session_state[f"inc_{case['id']}"] = "\n".join(base.get("included", []))
+        st.session_state[f"exc_{case['id']}"] = "\n".join(base.get("excluded", []))
+        if base.get("manual"):
+            st.session_state[f"manual_{case['id']}"] = str(base["manual"])
+        st.session_state[seed_key + "_from"] = label
+
+    def get_quote_row(qid):
+        return conn.execute("SELECT * FROM quotes WHERE id=?", (qid,)).fetchone()
+
+    _copy = st.session_state.pop("qt_copy_from", None)
+    if _copy:
+        _b = QT.copy_base(conn, TID, _copy)
+        _load_base({**_b, "_quote_id": _copy, "manual": _b["price_ex_tax"]}, f"複製自 v{_b['from_version']}")
+    _draft = QT.load_draft(conn, case["id"], ACTOR)
+    if _draft and seed_key not in st.session_state and not _copy:
+        st.session_state[seed_key] = pd.DataFrame(_draft.get("rows") or [{"代碼": "item1", "項目": "", "金額": 0}])
+        st.session_state[seed_key + "_notes"] = _draft.get("notes") or {}
+        st.session_state[seed_key + "_v"] = st.session_state.get(seed_key + "_v", 0) + 1
+        st.session_state[f"inc_{case['id']}"] = _draft.get("inc", "")
+        st.session_state[f"exc_{case['id']}"] = _draft.get("exc", "")
+        st.session_state[f"manual_{case['id']}"] = _draft.get("manual", "")
+        st.session_state[seed_key + "_from"] = f"已恢復 {_draft['_saved_at'][:16]} UTC 自動保存的草稿"
+    if st.session_state.get(seed_key + "_from"):
+        st.info(st.session_state[seed_key + "_from"], icon=":material/history:")
+    with st.expander("從舊版或範本開始"):
+        _vers = QT.versions(conn, TID, case["id"])
+        _tpls = QT.templates(conn, TID)
+        _opts = [("v", q["id"], f"報價 v{q['version']}（{q['status']}，未稅 {q['price_ex_tax']:,}）") for q in _vers] + \
+                [("t", t["id"], f"範本：{t['name']}") for t in _tpls]
+        if _opts:
+            _o = st.selectbox("起始內容", _opts, format_func=lambda o: o[2], key=f"qt_base_{case['id']}")
+            if st.button("帶入", key=f"qt_base_go_{case['id']}"):
+                if _o[0] == "v":
+                    _b = QT.copy_base(conn, TID, _o[1])
+                    _load_base({**_b, "_quote_id": _o[1], "manual": _b["price_ex_tax"]}, f"複製自 v{_b['from_version']}")
+                else:
+                    _t = next(t for t in _tpls if t["id"] == _o[1])
+                    _load_base(_t, f"套用範本「{_t['name']}」")
+                st.rerun()
+        else:
+            st.caption("還沒有舊版或範本。")
+        if _draft and st.button("捨棄自動保存的草稿", key=f"qt_drop_{case['id']}"):
+            QT.clear_draft(conn, case["id"], ACTOR)
+            for _k in (seed_key, seed_key + "_from", seed_key + "_notes"):
+                st.session_state.pop(_k, None)
+            st.rerun()
     if st.button("依已確認需求帶入計價項目（產業設定公式）"):
         try:
             derived, auto = case_items(conn, CFG, TID, case["id"])
@@ -838,7 +952,7 @@ elif page == "報價試算":
                 picks[a["code"]] = cc2.number_input("數量", min_value=0, step=1, key=f"addon_{case['id']}_{a['code']}",
                                                     label_visibility="collapsed")
     c1, c2 = st.columns(2)
-    manual = c1.text_input("人工改價（未稅，可留空）")
+    manual = c1.text_input("人工改價（未稅，可留空）", key=f"manual_{case['id']}")
     budget_v = next((v.confirmed for v in C.field_views(conn, CFG, TID, case["id"])
                      if v.field.code == "budget" and v.status == "已確認"), None)
     budget = c2.text_input("客戶預算（未稅）", value="" if budget_v is None else str(budget_v))
@@ -862,15 +976,46 @@ elif page == "報價試算":
                            **keep(f"inc_{case['id']}"))
         exc = c4.text_area("範圍不包含（依設定檔「範圍項目」帶入，可加上本案特別講的項目）", key=f"exc_{case['id']}",
                            **keep(f"exc_{case['id']}"))
-        if st.button("建立報價版本"):
+        _rows = [{"代碼": str(r["代碼"]), "項目": str(r["項目"]), "金額": int(r["金額"] or 0)} for _, r in items.iterrows()]
+        _dd = {"rows": _rows, "manual": manual, "inc": inc, "exc": exc,
+               "notes": st.session_state.get(seed_key + "_notes") or {}}
+        _sig = json.dumps(_dd, ensure_ascii=False, sort_keys=True, default=str)
+        if st.session_state.get(f"qt_sig_{case['id']}") != _sig and any(r["金額"] for r in _rows):
+            QT.save_draft(conn, case["id"], ACTOR, _dd)           # 自動保存：中斷後回來可恢復
+            st.session_state[f"qt_sig_{case['id']}"] = _sig
+        st.caption("草稿已自動保存。")
+        _notes_all = {**(st.session_state.get(seed_key + "_notes") or {}), **extra_notes}
+        _issues = QT.check(conn, CFG, TID, case["id"], q.price_ex_tax, q.floor_ex_tax, [i.code for i in q.items],
+                           _notes_all)
+        if _issues:
+            with st.expander(f"送核前檢查 · {len(_issues)} 項提示（只提示、不阻擋）"):
+                st.dataframe(pd.DataFrame(_issues), width="stretch", hide_index=True)
+        if _rej and _rej["items"]:
+            _still = [c for c in _rej["items"] if c in {r["代碼"] for r in _rows}]
+            if _still:
+                st.caption("被退回的品項：" + "、".join(_rej["labels"]) + "（請確認已修改金額或說明）")
+        b1, b2 = st.columns([1, 1])
+        if b1.button("建立報價版本", type="primary"):
             try:
                 save_quote_version(conn, CFG, TID, case["id"], q, today, ACTOR,
                                    [x.strip() for x in inc.splitlines() if x.strip()],
-                                   [x.strip() for x in exc.splitlines() if x.strip()],
-                                   {**(st.session_state.get(seed_key + "_notes") or {}), **extra_notes})
+                                   [x.strip() for x in exc.splitlines() if x.strip()], _notes_all)
+                QT.clear_draft(conn, case["id"], ACTOR)
+                st.session_state.pop(seed_key + "_from", None)
                 st.success("已建立，狀態：待送核。請到「核准與寄送」送主管核准。")
             except C.CaseError as e:
                 st.error(str(e))
+        with b2.popover("存成報價範本"):
+            _tn = st.text_input("範本名稱", key=f"tpl_name_{case['id']}")
+            if st.button("儲存範本", key=f"tpl_save_{case['id']}"):
+                try:
+                    QT.save_template(conn, TID, _tn, {"codes": [r["代碼"] for r in _rows], "notes": _notes_all, "rows": _rows,
+                                                       "included": [x.strip() for x in inc.splitlines() if x.strip()],
+                                                       "excluded": [x.strip() for x in exc.splitlines() if x.strip()]},
+                                     ACTOR)
+                    st.success(f"已存成範本「{_tn}」")
+                except C.CaseError as e:
+                    st.error(str(e))
     except PricingError as e:
         st.warning(f"試算被阻擋：{e}")
     qs = conn.execute("SELECT version, quote_date, price_ex_tax, total_incl_tax, margin, required_roles, status"
@@ -878,6 +1023,8 @@ elif page == "報價試算":
     if qs:
         st.subheader("報價版本")
         st.dataframe(pd.DataFrame([dict(r) for r in qs]), hide_index=True, use_container_width=True)
+        st.button("在案件頁比較版本、查看舊版", type="tertiary",
+                  on_click=TU.open_case, args=(case["id"], "報價"))
 
 # ---------- 核准與寄送 ----------
 elif page == "核准與寄送":
@@ -904,11 +1051,15 @@ elif page == "核准與寄送":
                     st.caption("目前不是輪到你簽核" + ("（自己建立的報價需由他人核准）" if q["created_by"] == ACTOR else "") + "。")
                 else:
                     note = st.text_input("意見（退回必填）", key=f"an{q['id']}", **keep(f"an{q['id']}"))
+                    _its = json.loads(q["items"] or "[]")
+                    flag = st.multiselect("退回時標出要修改的品項（業務在報價頁會看到）", [i["code"] for i in _its],
+                                          format_func=lambda c: next((safe_text(i["label"]) for i in _its
+                                                                      if i["code"] == c), c), key=f"af{q['id']}")
                     a1, a2 = st.columns(2)
                     for col, dec in ((a1, "核准"), (a2, "退回")):
                         if col.button(dec, key=f"a{dec}{q['id']}"):
                             try:
-                                approve_quote(conn, TID, q["id"], ACTOR, dec, note); st.rerun()
+                                approve_quote(conn, TID, q["id"], ACTOR, dec, note, items=flag); st.rerun()
                             except C.CaseError as e:
                                 st.error(str(e))
             try:
@@ -955,10 +1106,15 @@ elif page == "核准與寄送":
 
 # ---------- 批次匯入與歸案 ----------
 elif page == "批次匯入與歸案":
-    st.caption("電子報與自動回覆會隔離不建案；重複轉寄只計一次；寄件人信箱對上窗口信箱、或內文公司名稱明確唯一的，才會自動歸入既有案件；"
-               "其餘放在下方待歸案，並附規則建議供確認（不會自動歸入）。")
-    st.caption("文字檔的來源類型與日期會從檔名與內容判斷（筆記_業務_MMDD.txt、錄音_MMDD_HHMM.txt、「錄音日期：」）。"
-               "可直接上傳題目的素材 zip，只會匯入資料夾名稱與目前公司相同的檔案。")
+    with st.container(border=True):
+        st.markdown("**可匯入**　來信（.eml）、業務筆記或錄音逐字稿（.txt），或把多個檔案壓成一個 .zip 上傳。")
+        st.markdown("**匯入後**　能確定是哪個案件的會自動歸入；不確定的列在下方「待歸案」，由你確認歸到哪一案或建立新案。"
+                    "電子報、自動回覆與重複的信不會建案。")
+    with st.expander("詳細規則"):
+        st.markdown("- 寄件人信箱對上窗口信箱，或內文公司名稱明確唯一，才會自動歸入既有案件；其餘附建議放在待歸案，不會自動歸入。\n"
+                    "- 電子報與自動回覆會隔離不建案；重複轉寄只計一次。\n"
+                    "- 文字檔的來源類型與日期從檔名與內容判斷：`筆記_業務_MMDD.txt`、`錄音_MMDD_HHMM.txt`，或內文的「錄音日期：」。\n"
+                    "- .zip 內若依公司分資料夾，只會匯入資料夾名稱與目前公司相同的檔案。")
     from casemgr import mail_fetch as MF
     from casemgr import app_settings as _AS
     _boxes = secret("mailboxes") or {}
@@ -1234,16 +1390,37 @@ elif page == "設定管理":
 
 # ---------- 待辦與期限 ----------
 elif page == "待辦與期限":
-    todo = [t for t in todo_items(conn, CFG, TID, today) if not IS_SALES or t["責任人"] == ACTOR]
+    from casemgr import todos as TD
+    owner_f = ACTOR if IS_SALES else None
+    if not IS_SALES:
+        owner_f = ACTOR if st.toggle("只看我負責的案件", value=False) else None
+    todo = dashboard_pages.D._todos(conn, CFG, TID, today, owner_f)
+    sm = TD.summary(todo)
+    flt = st.session_state.get("todo_filter") or "全部"
     st.caption(f"工作基準日 · {today:%Y/%m/%d}" + ("｜只顯示你負責的案件" if IS_SALES else ""))
-    if todo:
-        event_types = sorted({item["事件"] for item in todo})
-        event = st.selectbox("待辦類型", event_types, index=None, placeholder="全部待辦")
-        visible = [item for item in todo if event is None or item["事件"] == event]
-        st.caption(f"顯示 {len(visible)} 筆，共 {len(todo)} 筆待辦")
-        st.dataframe(pd.DataFrame(visible), hide_index=True, width="stretch")
+    TU.summary_bar(sm, "tp", flt)
+    c1, c2 = st.columns([2, 3])
+    flt = c1.segmented_control("分類", ["全部", *TD.BUCKETS, TD.WAITING], key="todo_filter",
+                               format_func=lambda b: TU.BUCKET_LABEL.get(b, b)) or "全部"
+    events = sorted({t["事件"] for t in todo})
+    ev = c2.multiselect("事件類型", events, placeholder="全部事件")
+    rows = [t for t in todo if (flt == "全部" or t["分類"] == flt) and (not ev or t["事件"] in ev)]
+    st.caption(f"顯示 {len(rows)} 筆，共 {len(todo)} 筆（等待回覆 {sm[TD.WAITING]} 筆另計）")
+    TU.scroll_target()
+    view = st.segmented_control("檢視", ["依案件", "表格"], default="依案件", key="todo_view") or "依案件"
+    if flt == TD.WAITING:
+        if rows:
+            TU.todo_table(rows)
+            for t in rows:
+                st.button(f"記錄回覆：{t['客戶']}（{t['案號']}）", key=f"wt_{t['case_id']}_{t['事件']}",
+                          on_click=TU.open_todo, args=(t, "待辦與期限", flt), type="tertiary")
+        else:
+            st.success("沒有等待回覆的事項。")
+    elif view == "表格":
+        TU.todo_table(rows) if rows else st.success("沒有符合的待辦。")
     else:
-        st.success("目前沒有待辦。")
+        TU.priority_list(conn, TID, ACTOR, TD.by_case(rows), today, "main", "待辦與期限", flt,
+                         can_act=True)
 
 # ---------- 主管週報 ----------
 elif page == "主管週報":

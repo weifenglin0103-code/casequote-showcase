@@ -178,8 +178,8 @@ def save_template(conn, tenant_id: int, name: str, base: dict, actor: str) -> No
     conn.execute("INSERT INTO quote_templates (tenant_id, name, items, included, excluded, created_by)"
                  " VALUES (?,?,?,?,?,?) ON CONFLICT(tenant_id, name) DO UPDATE SET items=excluded.items,"
                  " included=excluded.included, excluded=excluded.excluded",
-                 (tenant_id, name[:40], json.dumps({"codes": base["codes"], "notes": base.get("notes", {})},
-                                                    ensure_ascii=False),
+                 (tenant_id, name[:40], json.dumps({"codes": base["codes"], "notes": base.get("notes", {}),
+                                                     "rows": base.get("rows", [])}, ensure_ascii=False),
                   json.dumps(base.get("included", []), ensure_ascii=False),
                   json.dumps(base.get("excluded", []), ensure_ascii=False), actor))
     conn.commit()
@@ -189,7 +189,7 @@ def templates(conn, tenant_id: int) -> list[dict]:
     out = []
     for r in conn.execute("SELECT * FROM quote_templates WHERE tenant_id=? ORDER BY name", (tenant_id,)):
         it = json.loads(r["items"])
-        out.append({"id": r["id"], "name": r["name"], "codes": it.get("codes", []), "notes": it.get("notes", {}),
+        out.append({"id": r["id"], "name": r["name"], "codes": it.get("codes", []), "notes": it.get("notes", {}), "rows": it.get("rows", []),
                     "included": json.loads(r["included"] or "[]"), "excluded": json.loads(r["excluded"] or "[]")})
     return out
 

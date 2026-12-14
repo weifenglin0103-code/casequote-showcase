@@ -464,7 +464,8 @@ def _demo_panel(conn, cfg) -> None:
         codes = [t["code"] for t in cfg.tenants if t["code"] in rows]
         pick = st.multiselect("公司", codes, default=codes, key="demo_codes",
                               format_func=lambda c: f"{rows[c]['name']}（{c}）・示範案件 {len(DD.demo_case_ids(conn, rows[c]['id']))} 件")
-        as_of = cfg.common.base_date or date.today()
+        from .workdate import work_today
+        as_of = work_today(conn, cfg)
         c1, c2 = st.columns(2)
         if c1.button("載入（已載入的會重建）", key="demo_load", disabled=not pick):
             done = [f"{rows[c]['name']} 簽約 {DD.load_demo(conn, rows[c]['id'], as_of, cfg)['簽約']} 件" for c in pick]
@@ -498,6 +499,7 @@ def _system_status(conn) -> None:
             st.error(f"寫入失敗：{type(e).__name__}")
     _gemini_check(secret)
     _mail_admin(conn, secret)
+    _date_and_rules_admin(conn)
     syncer = db_syncer()
     st.markdown("**資料庫備份**")
     if syncer.store is None:
@@ -540,6 +542,49 @@ def _gemini_check(secret) -> None:
                        + ("" if used == model else f"設定的 {model} 不能用，建議把 GEMINI_MODEL 改成 {used} 或刪掉。"))
         except CaseError as e:
             st.error(str(e))
+
+
+def _date_and_rules_admin(conn) -> None:
+    """工作基準日模式（展示／正式）與跟進提醒規則（各公司可調）。"""
+    from . import todo_rules as TR
+    from . import workdate as WD
+    from .runtime import app_config
+    cfg = app_config()
+    st.markdown("**工作基準日**")
+    cur = WD.mode(conn, cfg)
+    st.caption(f"展示版使用題目的模擬日期（{cfg.common.base_date or '未設定'}），畫面會標示「展示模擬日期」；"
+               f"正式版依公司時區 {WD.tz_name()} 取今天（目前 {WD.real_today()}）。")
+    modes = list(WD.MODES)
+    pick = st.radio("日期模式", modes, index=modes.index(cur), horizontal=True, format_func=WD.MODES.__getitem__,
+                    key="date_mode_pick")
+    if pick != cur and st.button("套用日期模式", key="date_mode_go", type="primary"):
+        try:
+            WD.set_mode(conn, pick, _admin_actor()["name"])
+            conn.commit()
+            st.session_state[_FLASH] = "已切換日期模式：" + WD.MODES[pick]
+            st.rerun()
+        except Exception as e:  # noqa: BLE001
+            st.error(str(e))
+    st.markdown("**跟進提醒規則**")
+    st.caption("建議初始值：首次聯絡 24 小時、報價寄出後 3 天、效期剩 3 天、停滯 7 天、重要客戶 14 天、成交後 30 天。")
+    tenants = [dict(r) for r in conn.execute("SELECT id, name FROM tenants ORDER BY id")]
+    if not tenants:
+        return
+    t = st.selectbox("公司", tenants, format_func=lambda r: r["name"], key="rule_tenant")
+    with st.form("rules_form", border=False):
+        cols = st.columns(3)
+        vals = {}
+        for i, (k, label) in enumerate(TR.LABELS.items()):
+            vals[k] = cols[i % 3].number_input(label, min_value=1, max_value=999,
+                                               value=TR.rule_days(conn, t["id"], k), step=1, key=f"rule_{t['id']}_{k}")
+        if st.form_submit_button("儲存提醒規則", type="primary"):
+            try:
+                TR.set_rules(conn, t["id"], vals, _admin_actor()["name"])
+                conn.commit()
+                st.session_state[_FLASH] = f"已更新 {t['name']} 的提醒規則"
+                st.rerun()
+            except Exception as e:  # noqa: BLE001
+                st.error(str(e))
 
 
 def _mail_admin(conn, secret) -> None:

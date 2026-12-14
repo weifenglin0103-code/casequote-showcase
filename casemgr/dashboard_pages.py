@@ -18,9 +18,7 @@ from .ui import is_dark
 from . import dashboards as D
 from .autoassign import safe_text
 from .cases import LOST, STAGES
-from .mailer import MailSettings
 from .reminders import due_items, is_workday, send_daily
-from .report import todo_items
 
 PAGES = {
     "工作台": ("space_dashboard", "依登入職等顯示今日待辦、關鍵數字與圖表。"),
@@ -43,8 +41,8 @@ def _todo_table(rows: list[dict], empty: str):
     if not rows:
         st.success(empty)
         return
-    df = pd.DataFrame(rows)[["狀態", "期限", "案號", "客戶", "責任人", "事件", "原因", "下一步"]]
-    st.dataframe(df, width="stretch", hide_index=True)
+    from .todo_ui import todo_table
+    todo_table(rows)
 
 
 def _funnel(rows: list[dict]):
@@ -68,12 +66,14 @@ def _mine_toggle(me, label: str) -> bool:
 
 
 def _workbench(conn, cfg, tid, me, today):
+    from . import todo_ui as TU
+    from . import todos as TD
     role, name = me["role"], me["name"]
     is_sales = role not in (D.ROLE_MANAGER, D.ROLE_GM)
     owner = name if is_sales else None          # 業務只看自己負責的案件
-    _metrics(D.kpis(conn, cfg, tid, today, owner), role)
-    todos = [t for t in todo_items(conn, cfg, tid, today) if owner is None or t["責任人"] == owner]
-    urgent = [t for t in todos if t["狀態"] in D.OVERDUE | D.DUE_TODAY or t["狀態"] in ("待處理", "待查核")]
+    k = D.kpis(conn, cfg, tid, today, owner)
+    todos = D._todos(conn, cfg, tid, today, owner)
+    urgent = [t for t in todos if t["分類"] in ("逾期", "今日") or t["狀態"] in ("待處理", "待查核")]
 
     if is_sales:
         from . import supervision as SV
@@ -82,25 +82,36 @@ def _workbench(conn, cfg, tid, me, today):
             st.subheader("主管提醒")
             for r in rems:
                 with st.container(border=True):
-                    st.markdown(f"**{r['case_no']}　{r['company_name']}**")
+                    st.markdown(f"**{safe_text(r['case_no'])}　{safe_text(r['company_name'])}**")
                     st.text(r["message"])
                     c1, c2 = st.columns([4, 1], vertical_alignment="center")
                     c1.caption(f"{r['sent_by']}・{r['sent_at'][:16]} UTC")
                     if c2.button("已讀", key=f"ack_{r['id']}", type="primary"):
                         SV.acknowledge(conn, tid, r["id"], name)
                         st.rerun()
-        st.subheader("今日待辦")
-        st.caption(f"基準日 {today:%Y-%m-%d}｜逾期與今天到期的排在前面")
-        urgent.sort(key=lambda t: (t["狀態"] not in D.OVERDUE, t["狀態"] not in D.DUE_TODAY, t["期限"] or "9999"))
-        _todo_table(urgent or todos, "今天沒有待辦。")
+        st.subheader("工作摘要")
+        st.caption(f"基準日 {today:%Y-%m-%d}｜點數字查看清單；等待回覆另外計算，不和期限分類重複")
+        TU.summary_bar(k["分類"], "wb")
+        st.subheader("優先待辦")
+        groups = TD.by_case(todos)
+        st.caption("同一案件的待辦合併顯示；主按鈕指向該先做的一項（需求確認優先於報價）。")
+        TU.priority_list(conn, tid, name, groups, today, "wb", "工作台", limit=6)
+        if len(groups) > 6:
+            st.button(f"查看全部 {len(groups)} 件", on_click=TU.open_filter, args=("全部",), type="tertiary")
+        st.subheader("常用操作")
+        TU.quick_actions("wb")
         from . import digests as DG
         n = DG.pending_count(conn, tid, name)
         if n:
             st.info(f"你有 {n} 份資料摘要還是草稿，確認後主管才看得到（「資料摘要」頁）。")
-        st.subheader("我的階段漏斗")
-        _funnel(D.stage_funnel(conn, tid, owner))
+        st.subheader("個人業績")
+        TU.performance(conn, cfg, tid, name, today, "wb")
+        with st.expander("我的階段漏斗"):
+            _funnel(D.stage_funnel(conn, tid, owner))
         return
 
+    _metrics(k, role)
+    TU.summary_bar(k["分類"], "wbm")
     left, right = st.columns([3, 2])
     with left:
         st.subheader("需決策與重大異常" if role == D.ROLE_GM else "待我處理")
@@ -173,19 +184,38 @@ def _workbench(conn, cfg, tid, me, today):
 
 
 def _board(conn, cfg, tid, me, today):
+    from . import todo_ui as TU
     mine = _mine_toggle(me, "只看我的案件")
     cols = D.board(conn, cfg, tid, today, me["name"] if mine else None)
     show_lost = st.checkbox("顯示未成交", value=False)
     stages = STAGES + ([LOST] if show_lost else [])
+    TU.scroll_target()
     for col, stage in zip(st.columns(len(stages)), stages):
         cards = cols.get(stage, [])
         col.markdown(f"**{stage}**　{len(cards)}")
         for c in cards:
-            with col.container(border=True):
-                flag = "🔴 逾期　" if c["逾期"] else ""
+            with col.container(border=True, key=f"todo_{c['id']}"):
+                flag = ":red-badge[逾期] " if c["逾期"] else ""
                 st.markdown(f"{flag}**{safe_text(c['案號'])}**  \n{safe_text(c['客戶'])}")
-                st.caption(f"{c['負責人']}" + (f"｜期限 {c['最近期限']}" if c["最近期限"] else "") +
-                           (f"｜待辦 {c['待辦']}" if c["待辦"] else ""))
+                st.caption(f"{safe_text(c['負責人'])}" + (f"｜下次聯絡 {c['下次跟進']}" if c["下次跟進"] else ""))
+                p = c["primary"]
+                if p:
+                    for t in c["items"][:3]:
+                        st.markdown(f":{TU.TONE[t['分類']]}[{t['事件']}]　{safe_text(t['原因'])[:60]}  \n"
+                                    f":gray[{TU.due_text(t)}]")
+                    if len(c["items"]) > 3:
+                        st.caption(f"另有 {len(c['items']) - 3} 項")
+                    st.caption(f"下一步：{safe_text(p['下一步'])}")
+                    st.button(p["處理"], key=f"bd_{c['id']}", type="primary", width="stretch",
+                              on_click=TU.open_todo, args=(p, "案件看板"))
+                elif c["等待回覆"]:
+                    w = c["等待回覆"][0]
+                    st.caption(f"等待客戶回覆（{w['期限']} 起追蹤）")
+                    st.button("開啟案件", key=f"bd_{c['id']}", width="stretch", on_click=TU.open_case,
+                              args=(c["id"], "總覽", "案件看板"))
+                else:
+                    st.button("開啟案件", key=f"bd_{c['id']}", width="stretch", type="tertiary",
+                              on_click=TU.open_case, args=(c["id"], "總覽", "案件看板"))
 
 
 def _customers(conn, tid, me):

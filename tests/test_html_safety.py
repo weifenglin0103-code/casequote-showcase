@@ -6,7 +6,7 @@ from casemgr.autoassign import safe_text
 
 ROOT = Path(__file__).resolve().parents[1] / "casemgr"
 # 已檢查過的位置：靜態樣式、page_heading（html.escape）、摘要標題與加購品項（safe_text）
-REVIEWED = {("login_page.py", 2), ("ui.py", 2), ("workspace.py", 2)}
+REVIEWED = {("login_page.py", 2), ("ui.py", 2), ("workspace.py", 3)}
 
 
 def test_raw_html_sites_are_reviewed():
