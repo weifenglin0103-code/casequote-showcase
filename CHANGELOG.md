@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:52** — **改用 st.iframe 執行頁面腳本（st.html 會濾掉腳本），修正深色模式與保持登入** — Claude (`ce882ee`)
+  - 異動檔案：`casemgr/ui.py`
 - **09:51** — **st.html 腳本加上隱藏元素，避免被當成純樣式而不執行** — Claude (`bcacd8e`)
   - 異動檔案：`casemgr/ui.py`
 - **09:49** — **改用 st.html(unsafe_allow_javascript=True) 取代已過時的 components.html（深色模式偵測、保持登入 cookie）** — Claude (`acacdc2`)
