@@ -518,9 +518,9 @@ def _company_admin(conn) -> None:
                                 "信箱網域": t["email_domain"], "人員數": len(t["staff"]),
                                 "案件數": counts.get(t["code"], 0)} for t in cfg.tenants]),
                  hide_index=True, width="stretch")
-    _demo_panel(conn, cfg)
     from .runtime import demo_tools_enabled
     if demo_tools_enabled():          # 展示用：正式上線在 Secrets 設 DEMO_TOOLS = false 即隱藏
+        _demo_panel(conn, cfg)
         _bulk_panel(conn, cfg)
     if not industries:
         st.warning("還沒有任何產業設定檔，請先到員工工作區「設定管理」上傳產業設定檔。")

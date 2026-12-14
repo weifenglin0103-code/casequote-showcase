@@ -54,7 +54,7 @@ def demo_flag(value) -> bool:
 
 
 def demo_tools_enabled() -> bool:
-    """展示用工具（跨公司素材批次歸檔）是否顯示。"""
+    """展示用工具（示範成交資料、跨公司素材批次歸檔）是否顯示。"""
     return demo_flag(secret("DEMO_TOOLS"))
 
 
