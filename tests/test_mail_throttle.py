@@ -96,3 +96,37 @@ def test_deferred_reminder_is_retried(conn, sent):
     assert R.due_items(conn, CFG, t, date(2026, 10, 15))          # 沒送到，隔天仍要提醒
     again = R.send_daily(conn, CFG, s, t, date(2026, 10, 15), now=datetime(2026, 10, 15, 9, 30))
     assert {x["status"] for x in again["results"]} == {"已寄出"}
+
+
+def test_per_person_limit_only_customer_mail(conn, sent):
+    s = settings(per_person_limit=2)
+    def go(ver, typ="報價", actor="業務A"):
+        return M.send_mail(conn, s, tenant_id=tid(conn), case_id=None, send_type=typ, doc_version=ver,
+                           to=["a@example.com"], cc=[], subject="s", body="b", actor=actor)
+    assert [go(f"v{i}")["status"] for i in range(3)] == ["已寄出", "已寄出", M.DEFERRED]
+    assert "你今天寄給客戶的信已達上限" in conn.execute("SELECT error FROM outbox WHERE doc_version='v2'").fetchone()[0]
+    assert go("w1", typ="週報")["status"] == "已寄出"          # 內部信不算
+    assert go("x1", actor="業務B")["status"] == "已寄出"       # 別人不受影響
+
+
+def test_trial_send_rate_limit_and_redirect(conn, sent):
+    s = settings(work_hours="09:00-18:00", daily_limit=1)
+    def trial(i):
+        return M.trial_send(conn, s, tenant_id=tid(conn), case_id=None, kind="報價", to=["client@x.example"], cc=[],
+                            subject=f"主旨{i}", body="內容", actor="業務A", now=WED_20)
+    r = trial(1)
+    assert r["status"] == "已寄出" and len(sent) == 1                   # 下班時間、上限都不擋試寄
+    assert conn.execute("SELECT send_type, subject FROM outbox").fetchone()[:] == ("試寄報價", "[試寄] 主旨1")
+    trial(2)
+    with pytest.raises(C.CaseError, match="太頻繁"):
+        trial(3)
+
+
+def test_ai_quota(conn, monkeypatch):
+    from casemgr import ai_quota as AQ
+    monkeypatch.setenv("AI_HOURLY_LIMIT", "2")
+    AQ.take(conn, tid(conn), "業務A", "x")
+    AQ.take(conn, tid(conn), "業務A", "x")
+    with pytest.raises(C.CaseError, match="每小時最多使用 2 次"):
+        AQ.take(conn, tid(conn), "業務A", "x")
+    AQ.take(conn, tid(conn), "業務B", "x")

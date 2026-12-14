@@ -9,6 +9,7 @@ import streamlit as st
 
 from casemgr import digests as DG
 from casemgr import search as SR
+from casemgr import ai_quota as AQ
 from casemgr import auth as A
 from casemgr import cases as C
 from casemgr import dashboard_pages, login_page
@@ -29,7 +30,7 @@ from casemgr.quotes import (approve_quote, approver_role_for, pending_for, pendi
 from casemgr.report import render_report_html, send_weekly_report, todo_items, weekly_report
 from casemgr.runtime import app_config, get_conn, secret
 from casemgr.ui import page_heading
-from casemgr.workflow import send_ai_followup, resolve_uncertain, send_followup, send_quote
+from casemgr.workflow import send_ai_followup, trial_followup_letter, trial_quote, trial_text, resolve_uncertain, send_followup, send_quote
 
 CFG = app_config()
 _PENDING_MAX = 50   # 待歸案畫面一次最多顯示幾筆（每筆都要即時算建議）
@@ -98,6 +99,21 @@ if IS_SALES:
 
 GEMINI_KEY = secret("GEMINI_API_KEY")
 GEMINI_MODEL = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+
+
+def show_trial(fn, *args):
+    """試寄：一律寄到測試信箱（dryrun 只存預覽），不推進狀態。"""
+    try:
+        r = fn(*args)
+    except C.CaseError as e:
+        st.error(str(e))
+        return
+    if r["status"] == PREVIEW:
+        st.info("寄信模式是 dryrun：試寄只存成預覽，沒有寄出。")
+    elif r["status"] == "已寄出":
+        st.success(f"已試寄到測試信箱 {MAIL.test_to}。")
+    else:
+        st.warning(f"試寄結果：{r['status']} {r.get('error') or ''}")
 
 
 def open_page(name):
@@ -320,6 +336,7 @@ elif page == "新增來源":
                 from casemgr import ai_assist as AIA
                 with st.spinner("轉逐字稿中，較長的錄音可能要一兩分鐘…"):
                     try:
+                        AQ.take(conn, TID, ACTOR, "錄音轉逐字稿")
                         st.session_state["src_body"] = AIA.transcribe(audio.getvalue(), audio.name, GEMINI_KEY, GEMINI_MODEL)
                         st.session_state["src_kind"] = "錄音逐字稿"
                         st.session_state["src_ref"] = audio.name
@@ -390,6 +407,7 @@ elif page == "新增來源":
                     else:
                         with st.spinner("AI 分析錄音內容（需求重點、客戶疑慮、建議追問）…"):
                             try:
+                                AQ.take(conn, TID, ACTOR, "錄音分析")
                                 AIA.draft_digest(conn, TID, m.case_id, sid, ACTOR, GEMINI_KEY, GEMINI_MODEL, recording=True)
                                 st.success("已產生錄音分析草稿，請到「資料摘要」校對後確認，主管才看得到。")
                             except C.CaseError as e:
@@ -417,6 +435,7 @@ elif page == "需求確認與補件":
                 from casemgr import ai_assist as AIA
                 with st.spinner("思考中…"):
                     try:
+                        AQ.take(conn, TID, ACTOR, "下一步建議")
                         out = AIA.next_steps(conn, CFG, TID, case["id"], today, ACTOR, gemini_key, GEMINI_MODEL)
                         st.session_state[_nk] = out
                         st.session_state[f"fu_subj_{case['id']}"] = out["email"]["subject"]
@@ -438,6 +457,9 @@ elif page == "需求確認與補件":
                         st.info("本案沒有登記信箱，請改用電話跟進。")
                     elif not DG.is_owner(conn, TID, case["id"], ACTOR):
                         st.caption("只有負責業務可以寄出跟進信。")
+                    elif st.button("試寄到測試信箱", key=f"fu_trial_{case['id']}"):
+                        show_trial(trial_text, conn, MAIL, TID, case["id"], "跟進信", subj, body, ACTOR,
+                                   [case["contact_email"]])
                     elif st.button("寄給客戶", key=f"fu_send_{case['id']}", type="primary"):
                         try:
                             r = send_ai_followup(conn, CFG, MAIL, TID, case["id"], subj, body, today, ACTOR)
@@ -459,6 +481,7 @@ elif page == "需求確認與補件":
                 from casemgr import ai_extract as AI
                 with st.spinner("AI 擷取中…"):
                     try:
+                        AQ.take(conn, TID, ACTOR, "擷取建議值")
                         r = AI.extract_case(conn, CFG, TID, case["id"], ACTOR, gemini_key,
                                             secret("GEMINI_MODEL") or AI.DEFAULT_MODEL)
                         st.success(f"處理 {r['來源數']} 份來源，新增 {r['新增']} 個建議值。"
@@ -509,6 +532,8 @@ elif page == "需求確認與補件":
         st.text(f"收件：{letter['to']}　副本：{letter['cc'] or '（負責業務）'}\n主旨：{letter['subject']}")
         st.text_area("內容", letter["body"], height=220)
         sent_on = st.date_input("補件信寄出日", value=today)
+        if st.button("試寄補件信到測試信箱", key="trial_letter"):
+            show_trial(trial_followup_letter, conn, CFG, MAIL, TID, case["id"], ACTOR)
         if st.button("寄出補件信"):
             try:
                 r = send_followup(conn, CFG, MAIL, TID, case["id"], sent_on, ACTOR)
@@ -616,6 +641,7 @@ elif page == "資料摘要":
                 from casemgr import ai_assist as AIA
                 with st.spinner("AI 摘要中…"):
                     try:
+                        AQ.take(conn, TID, ACTOR, "摘要草稿")
                         AIA.draft_digest(conn, TID, case["id"], pick["id"], ACTOR, GEMINI_KEY, GEMINI_MODEL,
                                          recording=pick["kind"] == "錄音逐字稿")
                         st.rerun()
@@ -757,6 +783,8 @@ elif page == "核准與寄送":
                                    key=f"dl{q['id']}")
             except Exception as e:  # noqa: BLE001
                 st.warning(f"無法產生報價單：{e}")
+            if q["status"] != "作廢" and st.button("試寄報價到測試信箱", key=f"tq{q['id']}"):
+                show_trial(trial_quote, conn, CFG, MAIL, TID, q["id"], ACTOR)
             if q["status"] == "已核准":
                 probs = sendable_problems(conn, TID, q["id"])
                 if probs:
@@ -1061,6 +1089,11 @@ elif page == "主管週報":
     html = render_report_html(r)
     b1, b2 = st.columns(2)
     b1.download_button("下載 HTML", html.encode("utf-8"), f"weekly-{start}_{end}.html", "text/html")
+    if b1.button("試寄週報到測試信箱"):
+        from casemgr.mailer import Attachment as _Att
+        show_trial(trial_text, conn, MAIL, TID, None, "週報", f"{r['tenant']} 主管週報 {r['start']}～{r['end']}",
+                   f"主管週報（{r['start']}～{r['end']}），詳見附件。", ACTOR, ["（業務主管）"],
+                   _Att(f"weekly-{r['start']}_{r['end']}.html", html.encode("utf-8"), "text/html"))
     if b2.button("寄給業務主管"):
         try:
             res = send_weekly_report(conn, CFG, MAIL, TID, start, end, ACTOR)

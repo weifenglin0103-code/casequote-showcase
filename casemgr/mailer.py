@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import smtplib
+import uuid
 import socket
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -43,6 +44,7 @@ class MailSettings:
     use_ssl: bool = False
     work_hours: str = ""       # "09:00-18:00"；空白＝不限
     daily_limit: int = 0       # 0＝不限
+    per_person_limit: int = 20  # 每位員工每天寄給客戶的信（報價、補件、跟進信）；0＝不限
     tz: str = "Asia/Taipei"
 
     @classmethod
@@ -53,7 +55,8 @@ class MailSettings:
                    password=e.get("SMTP_PASSWORD", ""), sender=e.get("MAIL_FROM", ""),
                    test_to=e.get("MAIL_TEST_TO", ""), outbox_dir=e.get("MAIL_OUTBOX_DIR", "data/outbox"),
                    use_ssl=e.get("SMTP_SSL", "") == "1", work_hours=e.get("MAIL_WORK_HOURS", "").strip(),
-                   daily_limit=int(e.get("MAIL_DAILY_LIMIT", "0") or 0), tz=e.get("MAIL_TZ", "Asia/Taipei"))
+                   daily_limit=int(e.get("MAIL_DAILY_LIMIT", "0") or 0),
+                   per_person_limit=int(e.get("MAIL_DAILY_LIMIT_PER_PERSON", "20") or 0), tz=e.get("MAIL_TZ", "Asia/Taipei"))
 
     def check(self) -> None:
         if self.mode not in ("dryrun", "test", "live"):
@@ -114,8 +117,26 @@ def sent_today(conn, settings: MailSettings, tenant_id: int, now: Optional[datet
     return conn.execute(q, (tenant_id, *COUNTED, start.strftime(fmt), end.strftime(fmt))).fetchone()[0]
 
 
+CUSTOMER_TYPES = ("報價", "補件", "跟進信")
+
+
+def _today_utc_range(settings: MailSettings, now: Optional[datetime]) -> tuple[str, str]:
+    local = _local_now(settings, now)
+    start = datetime.combine(local.date(), time(0), local.tzinfo).astimezone(timezone.utc)
+    fmt = "%Y-%m-%d %H:%M:%S"
+    return start.strftime(fmt), (start + timedelta(days=1)).strftime(fmt)
+
+
+def sent_today_by(conn, settings: MailSettings, tenant_id: int, actor: str, now: Optional[datetime] = None) -> int:
+    """今天這位員工寄給客戶（報價、補件、跟進信）的實際投遞封數。"""
+    a, b = _today_utc_range(settings, now)
+    q = (f"SELECT COUNT(*) FROM outbox WHERE tenant_id=? AND actor=? AND send_type IN ({','.join('?' * len(CUSTOMER_TYPES))})"
+         f" AND status IN ({','.join('?' * len(COUNTED))}) AND at>=? AND at<?")
+    return conn.execute(q, (tenant_id, actor, *CUSTOMER_TYPES, *COUNTED, a, b)).fetchone()[0]
+
+
 def defer_reason(conn, settings: MailSettings, tenant_id: int, now: Optional[datetime] = None,
-                 holidays: Iterable[date] = ()) -> Optional[str]:
+                 holidays: Iterable[date] = (), actor: str = "", send_type: str = "") -> Optional[str]:
     """現在不該實際投遞的原因；可以寄回傳 None。dryrun 一律可以。"""
     if settings.mode == "dryrun":
         return None
@@ -128,6 +149,9 @@ def defer_reason(conn, settings: MailSettings, tenant_id: int, now: Optional[dat
             return f"非上班時間（{settings.work_hours}，現在 {local:%H:%M}）"
     if settings.daily_limit and sent_today(conn, settings, tenant_id, now) >= settings.daily_limit:
         return f"已達每日寄送上限 {settings.daily_limit} 封"
+    if (settings.per_person_limit and actor and send_type in CUSTOMER_TYPES
+            and sent_today_by(conn, settings, tenant_id, actor, now) >= settings.per_person_limit):
+        return f"你今天寄給客戶的信已達上限 {settings.per_person_limit} 封"
     return None
 
 
@@ -200,7 +224,7 @@ def send_mail(conn, settings: MailSettings, *, tenant_id: int, case_id: Optional
 
     fields = (tenant_id, case_id, key, send_type, doc_version, ", ".join(to), ", ".join(cc) or None,
               ", ".join(delivered), subject, attachment.sha256 if attachment else None, actor)
-    reason = defer_reason(conn, settings, tenant_id, now, holidays)
+    reason = defer_reason(conn, settings, tenant_id, now, holidays, actor, send_type)
     start_status = DEFERRED if reason else "寄送中"
     if prev is None:
         cur = conn.execute(
@@ -244,3 +268,32 @@ def mark_outbox_result(conn, tenant_id: int, outbox_id: int, delivered: bool, ac
                  (status, f"｜人工核對：{note}", outbox_id))
     log_event(conn, tenant_id, row["case_id"], "人工核對寄送結果", actor, outbox_id=outbox_id, status=status, note=note)
     conn.commit()
+
+
+TRIAL_PER_MINUTE = 2
+TRIAL_PER_DAY = 10
+
+
+def trial_send(conn, settings: MailSettings, *, tenant_id: int, case_id: Optional[int], kind: str, to: list[str],
+               cc: list[str], subject: str, body: str, actor: str, attachment: Optional[Attachment] = None,
+               now: Optional[datetime] = None) -> dict:
+    """試寄：一律改寄測試信箱（dryrun 時只存預覽），不受上班時間與每日上限限制，也不推進任何狀態。
+    每人每分鐘最多 2 封、24 小時內最多 10 封。"""
+    from dataclasses import replace
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)
+    fmt = "%Y-%m-%d %H:%M:%S"
+
+    def count(delta):
+        return conn.execute("SELECT COUNT(*) FROM outbox WHERE tenant_id=? AND actor=? AND send_type LIKE '試寄%'"
+                            " AND at>=?", (tenant_id, actor, (now_utc - delta).strftime(fmt))).fetchone()[0]
+    if count(timedelta(minutes=1)) >= TRIAL_PER_MINUTE:
+        raise CaseError("試寄太頻繁，請 1 分鐘後再試")
+    if count(timedelta(hours=24)) >= TRIAL_PER_DAY:
+        raise CaseError(f"24 小時內最多試寄 {TRIAL_PER_DAY} 封")
+    mode = "dryrun" if settings.mode == "dryrun" else "test"
+    if mode == "test" and not settings.test_to:
+        raise CaseError("請先設定 MAIL_TEST_TO（測試信箱）才能試寄")
+    s = replace(settings, mode=mode, work_hours="", daily_limit=0, per_person_limit=0)
+    return send_mail(conn, s, tenant_id=tenant_id, case_id=case_id, send_type="試寄" + kind,
+                     doc_version=f"trial-{uuid.uuid4().hex[:12]}", to=to, cc=cc, subject="[試寄] " + subject,
+                     body=body, actor=actor, attachment=attachment, now=now)
