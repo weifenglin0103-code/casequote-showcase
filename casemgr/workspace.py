@@ -98,7 +98,7 @@ if IS_SALES:
     WORKSPACE = {sec: pages for sec, pages in WORKSPACE.items() if pages}
 
 GEMINI_KEY = secret("GEMINI_API_KEY")
-GEMINI_MODEL = secret("GEMINI_MODEL") or "gemini-2.5-flash"
+GEMINI_MODEL = secret("GEMINI_MODEL") or "gemini-3.8-flash"
 
 
 def show_trial(fn, *args):

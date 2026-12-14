@@ -20,7 +20,10 @@ from .cases import CaseError, _validate_value, add_candidate, get_case, get_tena
 from .config import Config
 
 EVENT_KIND = "AI擷取"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.8-flash"
+# 指定的模型回 404（停用或新專案不開放舊模型）時依序改用；用成功的會記住，之後直接用
+FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash")
+_working: dict[str, str] = {}
 MAX_BODY = 12000
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?<!\d)(?:\+?886[-\s]?|0)\d(?:[-\s]?\d){7,9}(?!\d)")
@@ -61,21 +64,32 @@ def _schema() -> dict:
 def call_gemini(prompt: str, api_key: str, model: str = DEFAULT_MODEL, timeout: int = 60,
                 schema: Optional[dict] = None, extra_parts: Optional[list] = None, as_json: bool = True):
     """呼叫 Gemini。預設回傳依 schema 解析的 JSON；as_json=False 回傳純文字。"""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     config = {"temperature": 0}
     if as_json:
         config.update(responseMimeType="application/json", responseSchema=schema or _schema())
-    payload = {"contents": [{"role": "user", "parts": [{"text": prompt}] + list(extra_parts or [])}],
-               "generationConfig": config}
-    req = urllib.request.Request(url, json.dumps(payload).encode(), method="POST",
-                                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            data = json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        raise CaseError(f"AI 服務回應錯誤 {e.code}（請檢查 GEMINI_API_KEY 與用量）") from None
-    except (urllib.error.URLError, TimeoutError) as e:
-        raise CaseError(f"連不到 AI 服務：{type(e).__name__}") from None
+    payload = json.dumps({"contents": [{"role": "user", "parts": [{"text": prompt}] + list(extra_parts or [])}],
+                          "generationConfig": config}).encode()
+    first = _working.get(model, model)
+    tried, data = [], None
+    for m in dict.fromkeys([first, model, *FALLBACK_MODELS]):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+        req = urllib.request.Request(url, payload, method="POST",
+                                     headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = json.loads(r.read())
+            _working[model] = m
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                tried.append(m)
+                continue
+            raise CaseError(f"AI 服務回應錯誤 {e.code}（模型 {m}；請檢查 GEMINI_API_KEY 與用量）") from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise CaseError(f"連不到 AI 服務：{type(e).__name__}") from None
+    if data is None:
+        raise CaseError("找不到可用的 Gemini 模型（試過 " + "、".join(tried) + "）。"
+                        "請在 Secrets 設定 GEMINI_MODEL 為 AI Studio 列出的模型名稱") from None
     try:
         text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
         if not as_json:
