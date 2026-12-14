@@ -59,6 +59,8 @@ def test_pending_confirmations_lists_unconfirmed_by_owner(tmp_path):
                                        "診所裝修詢問", "我們是北辰牙醫診所，想詢問裝修。", "<l7@x>"))],
           "管理者", LocalStore(tmp_path / "s"), B.load_default_candidates(), date(2026, 10, 14))
     mq = c.execute("SELECT id FROM tenants WHERE code='MQ'").fetchone()[0]
+    c.execute("UPDATE sources SET created_at='2026-10-14 09:00:00'")    # 匯入日
     [row] = D.pending_confirmations(c, CFG, mq, date(2026, 10, 20))
     assert row["負責業務"] == "楊子毅" and row["案件數"] == 1 and row["待確認欄位"] > 0
-    assert row["最久擱置（天）"] >= 6 and "MQ-2610" in row["案件"]
+    assert row["最久擱置（天）"] == 6 and "MQ-2610" in row["案件"]
+    assert D.pending_confirmations(c, CFG, mq, date(2026, 10, 1))[0]["最久擱置（天）"] == 0   # 基準日早於匯入日不算負數

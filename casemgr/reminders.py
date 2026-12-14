@@ -90,7 +90,9 @@ def send_daily(conn, cfg: Config, settings: MailSettings, tenant_id: int, today:
     if not is_workday(today, cfg):
         return {"skipped": "非工作日"}
     items = due_items(conn, cfg, tenant_id, today)
-    if not items:
+    from .dashboards import pending_confirmations
+    pend = pending_confirmations(conn, cfg, tenant_id, today)
+    if not items and not pend:
         return {"owners": 0, "items": 0, "results": []}
     tenant = conn.execute("SELECT name FROM tenants WHERE id=?", (tenant_id,)).fetchone()["name"]
     by_owner = defaultdict(list)
@@ -113,9 +115,15 @@ def send_daily(conn, cfg: Config, settings: MailSettings, tenant_id: int, today:
     if managers:
         parts = [f"■ {o}：{len(rows)} 件" + ("（名冊查無信箱，未個別通知）" if o in missing else "") + "\n" +
                  "\n".join(_line(t) for t in rows) for o, rows in by_owner.items()]
-        body = f"主管您好：\n\n{tenant} 今天（{today}）共有 {len(items)} 件需要跟進，依負責人整理如下：\n\n" + "\n\n".join(parts)
+        body = f"主管您好：\n\n{tenant} 今天（{today}）共有 {len(items)} 件需要跟進" + (
+            "，依負責人整理如下：\n\n" + "\n\n".join(parts) if items else "。")
+        if pend:
+            body += "\n\n【待業務確認的需求欄位】\n" + "\n".join(
+                f"■ {p['負責業務']}：{p['案件數']} 件、待確認 {p['待確認欄位']} 欄、必填缺漏 {p['必填缺漏']} 欄、"
+                f"最久擱置 {p['最久擱置（天）']} 天（{p['案件']}）" for p in pend)
         r = send_mail(conn, settings, tenant_id=tenant_id, case_id=None, send_type="到期提醒彙總",
-                      doc_version=str(today), to=managers, cc=[], subject=f"{tenant} 到期提醒彙總：{len(items)} 件",
+                      doc_version=str(today), to=managers, cc=[],
+                      subject=f"{tenant} 到期提醒彙總：{len(items)} 件" + (f"、待確認 {len(pend)} 位業務" if pend else ""),
                       body=body, actor=actor, now=now, holidays=cfg.common.holidays or ())
         results.append({"to": "主管彙總", **r})
         if _reached(r):

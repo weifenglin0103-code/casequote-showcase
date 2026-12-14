@@ -126,7 +126,8 @@ def owner_workload(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]
 
 
 def pending_confirmations(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
-    """主管用：每位業務在進行中案件裡還沒確認的需求欄位（建議值、衝突）與必填缺漏，最久擱置天數依最早候選值的日期。"""
+    """主管用：每位業務在進行中案件裡還沒確認的需求欄位（建議值、衝突）與必填缺漏；
+    最久擱置天數＝基準日減去這些候選值所屬來源匯入系統的日期（不是客戶說話的日期）。"""
     from . import cases as C
     rows: dict[str, dict] = {}
     for c in _cases(conn, tenant_id):
@@ -136,14 +137,19 @@ def pending_confirmations(conn, cfg: Config, tenant_id: int, as_of: date) -> lis
         r = rows.setdefault(name, {"負責業務": name, "案件數": 0, "待確認欄位": 0, "必填缺漏": 0,
                                    "最久擱置（天）": 0, "_cases": []})
         n_wait = n_miss = 0
-        oldest = None
+        waiting = []
         for v in C.field_views(conn, cfg, tenant_id, c["id"]):
             if v.status in ("建議值", "衝突"):
                 n_wait += 1
-                for cand in v.candidates or []:
-                    oldest = min(oldest or cand["said_on"], cand["said_on"])
+                waiting.append(v.field.code)
             elif v.status == "缺漏" and v.field.required:
                 n_miss += 1
+        oldest = None
+        if waiting:                         # 以候選值所屬來源「匯入系統」的時間起算
+            oldest = conn.execute(
+                "SELECT MIN(s.created_at) FROM candidates c JOIN sources s ON s.id=c.source_id"
+                f" WHERE c.case_id=? AND c.field IN ({','.join('?' * len(waiting))})",
+                (c["id"], *waiting)).fetchone()[0]
         if not (n_wait or n_miss):
             continue
         r["案件數"] += 1
@@ -151,7 +157,7 @@ def pending_confirmations(conn, cfg: Config, tenant_id: int, as_of: date) -> lis
         r["必填缺漏"] += n_miss
         if oldest:
             try:
-                r["最久擱置（天）"] = max(r["最久擱置（天）"], (as_of - date.fromisoformat(oldest[:10])).days)
+                r["最久擱置（天）"] = max(r["最久擱置（天）"], (as_of - date.fromisoformat(oldest[:10])).days, 0)
             except ValueError:
                 pass
         r["_cases"].append(c["case_no"])

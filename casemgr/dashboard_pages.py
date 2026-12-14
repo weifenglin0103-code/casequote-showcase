@@ -106,7 +106,7 @@ def _workbench(conn, cfg, tid, me, today):
         _won_trend(conn, tid, today)
     st.subheader("待業務確認")
     st.caption("需求欄位由負責業務向客戶核對後確認；這裡列出各業務還沒確認的建議值、衝突與必填缺漏，"
-               "「最久擱置」以最早一筆候選值的日期起算。")
+               "「最久擱置」從來源匯入系統那天起算。")
     pend = D.pending_confirmations(conn, cfg, tid, today)
     if pend:
         st.dataframe(pd.DataFrame(pend), width="stretch", hide_index=True)
