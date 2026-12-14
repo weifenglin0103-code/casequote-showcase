@@ -684,7 +684,7 @@ def _quota_panel(conn) -> None:
     with st.expander("每月素材匯入額度", icon=":material/data_usage:"):
         st.caption("上傳 .eml／.txt、zip 內的檔案與公司信箱收信都算一份；畫面手動登錄不算。用量即時從資料庫計算，"
                    f"每月 1 日（UTC）歸零。未設定時用 Secrets 的 IMPORT_MONTHLY_LIMIT，再沒有就是 {Q.DEFAULT_LIMIT} 份。")
-        ts = conn.execute("SELECT id, code, name FROM tenants ORDER BY id").fetchall()
+        ts = [dict(r) for r in conn.execute("SELECT id, code, name FROM tenants ORDER BY id")]
         st.dataframe(pd.DataFrame([{"公司": f"{t['name']}（{t['code']}）", "本月已匯入": Q.used(conn, t["id"]),
                                     "額度": Q.limit(conn, t["id"]), "剩餘": Q.remaining(conn, t["id"])} for t in ts]),
                      hide_index=True, width="stretch")
