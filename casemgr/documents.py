@@ -185,3 +185,71 @@ def build_quote_pdf(data: dict) -> bytes:
     SimpleDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm,
                       bottomMargin=18 * mm, title=f"報價單 {data['quote_no']}", author=data["vendor"]).build(story)
     return buf.getvalue()
+
+
+def build_quote_xlsx(data: dict) -> bytes:
+    """與 PDF／DOCX 同內容的 Excel 報價單（只用對外白名單欄位）。金額存成數字，方便客戶自行加總。"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "報價單"
+    thin = Side(style="thin", color="999999")
+    box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    head = PatternFill("solid", fgColor="EEF1F6")
+    bold = Font(bold=True)
+    ws.column_dimensions["A"].width = 18
+    ws.column_dimensions["B"].width = 60
+
+    ws["A1"] = "報　價　單"
+    ws["A1"].font = Font(bold=True, size=16)
+    ws.merge_cells("A1:B1")
+    ws["A1"].alignment = Alignment(horizontal="center")
+    ws["A2"] = data["vendor"]
+    ws.merge_cells("A2:B2")
+    ws["A2"].alignment = Alignment(horizontal="center")
+
+    def who(name, email):
+        return "／".join(x for x in (name, email) if x)
+
+    row = 4
+
+    def table(rows, header):
+        nonlocal row
+        for col, h in enumerate(header, 1):
+            c = ws.cell(row, col, h)
+            c.font, c.fill, c.border = bold, head, box
+        row += 1
+        for a, b in rows:
+            ws.cell(row, 1, a).border = box
+            c = ws.cell(row, 2, b)
+            c.border = box
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            if isinstance(b, (int, float)):
+                c.number_format = "#,##0"
+                c.alignment = Alignment(horizontal="right")
+            row += 1
+        row += 1
+
+    table([("報價單號", data["quote_no"]), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
+           ("客戶名稱", data["company"]), ("窗口", who(data["contact_name"], data["contact_email"])),
+           ("負責業務", who(data["owner_name"], data["owner_email"]))], ("欄位", "內容"))
+    table([(s["label"], s["desc"]) for s in data["services"]], ("項目", "數量與說明"))
+    table([("未稅合計", int(data["price_ex_tax"])), ("營業稅 5%", int(data["tax"])),
+           ("含稅總價", int(data["total_incl_tax"]))], ("", "金額（元）"))
+    for title, items in (("範圍包含", data["included"]), ("範圍不包含", data["excluded"])):
+        ws.cell(row, 1, title).font = bold
+        row += 1
+        for x in items or ["（無）"]:
+            ws.cell(row, 1, "・" + x if items else x)
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=2)
+            row += 1
+        row += 1
+    ws.cell(row, 1, "備註").font = bold
+    ws.cell(row + 1, 1, f"本報價單自報價日起 {data['valid_days']} 日內有效。")
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.fitToWidth = 1
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

@@ -172,7 +172,7 @@ days = 7           # 第一次往回收幾天
 
 ### 報價單 PDF
 
-報價核准前後都可在案件頁下載客戶報價單 PDF 或 DOCX，兩者內容相同；寄給客戶的報價信附 PDF，都只用對外白名單欄位（不含成本、管理費、毛利率、底價）。PDF 會內嵌 TrueType 中文字型：Streamlit Cloud 由 `packages.txt` 安裝 `fonts-wqy-zenhei`；Windows 自動使用微軟正黑體；其他環境可用 `CASEMGR_PDF_FONT` 指定字型檔路徑（需為 TrueType，Noto CJK 這類 CFF 外框字型不能用）。都找不到時改用不內嵌的內建字型，部分 PDF 檢視器會缺字。
+報價核准前後都可在案件頁下載客戶報價單 PDF、Excel 或 DOCX，三者內容相同（Excel 的金額是數字，可直接加總）；寄給客戶的報價信附 PDF，都只用對外白名單欄位（不含成本、管理費、毛利率、底價）。PDF 會內嵌 TrueType 中文字型：Streamlit Cloud 由 `packages.txt` 安裝 `fonts-wqy-zenhei`；Windows 自動使用微軟正黑體；其他環境可用 `CASEMGR_PDF_FONT` 指定字型檔路徑（需為 TrueType，Noto CJK 這類 CFF 外框字型不能用）。都找不到時改用不內嵌的內建字型，部分 PDF 檢視器會缺字。
 
 ### 寄信設定
 

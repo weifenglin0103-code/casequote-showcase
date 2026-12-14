@@ -330,3 +330,18 @@ def test_customer_pdf_same_content_no_internal_numbers(conn, tmp_path):
     assert "84,924" in text and data["quote_no"] in text and "2026-10-16" in text
     for word in ("成本", "管理費", "毛利", "底價"):
         assert word not in text
+
+
+def test_customer_xlsx_same_content_no_internal_numbers(conn):
+    import io as _io
+    from openpyxl import load_workbook
+    from casemgr.documents import build_quote_xlsx
+    tid, cid = proposal_case(conn)
+    qid = make_quote(conn, tid, cid)
+    data = customer_quote_data(conn, CFG, tid, qid)
+    ws = load_workbook(_io.BytesIO(build_quote_xlsx(data))).active
+    cells = [c.value for row in ws.iter_rows() for c in row if c.value is not None]
+    text = " ".join(str(v) for v in cells)
+    assert data["quote_no"] in text and data["total_incl_tax"] in cells
+    for word in ("成本", "管理費", "毛利", "底價"):
+        assert word not in text
