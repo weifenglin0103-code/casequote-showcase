@@ -270,6 +270,21 @@ if page == "案件總覽":
                 if st.button("完成核對", key=f"b{r['id']}"):
                     C.resolve_review(conn, TID, r["id"], ACTOR, owner, note)
                     st.rerun()
+    if rows:
+        with st.expander("改派負責業務", icon=":material/swap_horiz:"):
+            st.caption("報價、摘要、待辦都跟著案件轉給新負責人；原負責人之後看不到這個案件。改派會記在異動紀錄。")
+            staff_names = [r[0] for r in conn.execute(
+                "SELECT name FROM staff WHERE tenant_id=? AND active=1 ORDER BY role, id", (TID,))]
+            rc = st.selectbox("案件", rows, key="ra_case",
+                              format_func=lambda r: safe_text(f"{r['case_no']} {r['company_name']}（{r['owner'] or '未指派'}）"))
+            ro = st.selectbox("新負責業務", staff_names, key="ra_owner")
+            rr = st.text_input("改派理由", key="ra_reason", placeholder="例如：原負責人休假、客戶指定窗口")
+            if st.button("改派", key="ra_go"):
+                try:
+                    old = C.reassign_owner(conn, TID, rc["id"], ro, ACTOR, rr)
+                    st.success(f"已由 {old or '未指派'} 改派給 {ro}。")
+                except C.CaseError as e:
+                    st.error(str(e))
         with st.expander("維護公司別名"):
             a = st.text_input("別名"); c = st.text_input("正式公司名稱")
             if st.button("新增別名") and a and c:

@@ -49,3 +49,18 @@ def test_sales_only_find_own_cases(ctx):
     c, tid, a, b = ctx
     assert [r["id"] for r in search_cases(c, tid, "qinghe", owner="業務B")] == [a]
     assert search_cases(c, tid, "nuanqiu", owner="業務B") == []
+
+
+def test_reassign_owner_moves_visibility(ctx):
+    c, tid, a, b = ctx
+    names = [r[0] for r in c.execute("SELECT name FROM staff WHERE tenant_id=? AND active=1", (tid,))]
+    new = next(n for n in names if n != "業務B")
+    with pytest.raises(C.CaseError, match="理由"):
+        C.reassign_owner(c, tid, a, new, "主管", " ")
+    with pytest.raises(C.CaseError, match="在職"):
+        C.reassign_owner(c, tid, a, "路人甲", "主管", "x")
+    assert C.reassign_owner(c, tid, a, new, "主管", "休假代理") == "業務B"
+    assert search_cases(c, tid, "qinghe", owner="業務B") == []
+    assert [r["id"] for r in search_cases(c, tid, "qinghe", owner=new)] == [a]
+    ev = c.execute("SELECT detail FROM events WHERE kind='改派負責人'").fetchone()[0]
+    assert "休假代理" in ev and "業務B" in ev
