@@ -3,7 +3,7 @@
 import streamlit as st
 
 from casemgr.login_page import render_admin
-from casemgr.runtime import get_conn, secret, sync_db
+from casemgr.runtime import db_lock, get_conn, secret, sync_db
 from casemgr.ui import apply_styles
 
 
@@ -20,7 +20,8 @@ page = st.navigation(
     ],
     position="hidden",
 )
-try:
-    page.run()
-finally:
-    sync_db()     # 有異動就把資料庫快照備份到 Supabase Storage（未設定時不做事）
+with db_lock():     # 共用一條資料庫連線：多人同時操作時依序執行，避免查詢互相干擾
+    try:
+        page.run()
+    finally:
+        sync_db()     # 有異動就把資料庫快照備份到 Supabase Storage（未設定時不做事）

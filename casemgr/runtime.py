@@ -63,6 +63,13 @@ def registration_open() -> bool:
     return registration_enabled(secret("CASEMGR_REGISTRATION"))
 
 
+@st.cache_resource
+def db_lock():
+    """所有人共用同一條 SQLite 連線：同一時間只讓一個畫面使用，避免多人同時操作時查詢結果互相干擾。"""
+    import threading
+    return threading.RLock()
+
+
 def get_conn():
     """共用連線；每次取用都確認資料表是最新的（程式更新後不必重開 App）。"""
     conn = _open_conn()
