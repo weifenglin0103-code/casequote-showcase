@@ -13,6 +13,8 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
+from .ui import is_dark
+
 from . import dashboards as D
 from .autoassign import safe_text
 from .cases import LOST, STAGES
@@ -219,7 +221,8 @@ def _calendar(conn, cfg, tid, me, today):
              "mark": {"type": "tick", "thickness": 3, "size": 22},
              "encoding": {"y": {"field": "案件", "type": "nominal", "sort": None},
                           "x": {"field": "最近期限", "type": "temporal"},
-                          "color": {"condition": {"test": "datum['逾期']", "value": "#c0392b"}, "value": "#172036"}}},
+                          "color": {"condition": {"test": "datum['逾期']", "value": "#e05a4b"},
+                                    "value": "#e6edf5" if is_dark() else "#172036"}}},
         ],
     }
     st.vega_lite_chart(pd.DataFrame(rows), spec, width="stretch")

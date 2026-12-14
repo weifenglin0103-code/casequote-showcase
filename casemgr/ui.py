@@ -14,10 +14,18 @@ _STYLES = """
     --workspace-teal: #08756d;
     --workspace-line: #d7e1eb;
     --workspace-surface: #fff;
+    --workspace-bg: #f4f7fb;
+    --workspace-glow: #e9f5f3;
+    --workspace-sidebar: #fbfdff;
+    --workspace-hover: #edf4f8;
+    --workspace-nav-bg: #deeeec;
+    --workspace-nav-border: #adcfca;
+    --workspace-nav-ink: #095e58;
+    --workspace-nav-hover: #cce5e1;
 }
 
 [data-testid="stAppViewContainer"] {
-    background: radial-gradient(ellipse at 86% 0%, #e9f5f3 0, transparent 36%), #f4f7fb;
+    background: radial-gradient(ellipse at 86% 0%, var(--workspace-glow) 0, transparent 36%), var(--workspace-bg);
 }
 
 [data-testid="stMainBlockContainer"] {
@@ -28,7 +36,7 @@ _STYLES = """
 }
 
 [data-testid="stSidebar"] {
-    background: #fbfdff;
+    background: var(--workspace-sidebar);
     border-right: 1px solid var(--workspace-line);
 }
 
@@ -52,19 +60,19 @@ _STYLES = """
 }
 
 [data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="tertiary"]:hover {
-    background: #edf4f8;
+    background: var(--workspace-hover);
     color: var(--workspace-ink);
 }
 
 [data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"] {
-    background: #deeeec;
-    border-color: #adcfca;
-    color: #095e58;
+    background: var(--workspace-nav-bg);
+    border-color: var(--workspace-nav-border);
+    color: var(--workspace-nav-ink);
     font-weight: 700;
 }
 
 [data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"]:hover {
-    background: #cce5e1;
+    background: var(--workspace-nav-hover);
 }
 
 [data-testid="stHeader"] {
@@ -197,9 +205,38 @@ _STYLES = """
 """
 
 
+# 深色模式：使用者在右上角「⋮ → Settings → Theme」切換（或跟隨系統），這裡依目前主題換一組顏色變數。
+_DARK = """
+<style>
+:root {
+    --workspace-ink: #e6edf5;
+    --workspace-muted: #9fb1c3;
+    --workspace-teal: #2bb3a5;
+    --workspace-line: #2a3a4d;
+    --workspace-surface: #16202d;
+    --workspace-bg: #0f1722;
+    --workspace-glow: #13302e;
+    --workspace-sidebar: #121b27;
+    --workspace-hover: #1d2a3a;
+    --workspace-nav-bg: #12423e;
+    --workspace-nav-border: #1f6b63;
+    --workspace-nav-ink: #8fe3d6;
+    --workspace-nav-hover: #165049;
+}
+</style>
+"""
+
+
+def is_dark() -> bool:
+    try:
+        return getattr(st.context.theme, "type", None) == "dark"
+    except Exception:  # noqa: BLE001  舊版 Streamlit 或測試環境沒有主題資訊
+        return False
+
+
 def apply_styles() -> None:
     """Apply the shared design to the entire Streamlit page."""
-    st.html(_STYLES)
+    st.html(_STYLES + (_DARK if is_dark() else ""))
 
 
 def page_heading(title: str, description: str, section: str) -> None:

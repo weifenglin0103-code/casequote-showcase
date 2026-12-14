@@ -20,8 +20,8 @@ _ENTRY_STYLE = """
 /* 登入卡片：左側深色品牌區＋右側表單（與 Apps Script 版一致），窄螢幕改為上下排列 */
 .st-key-auth_entry { max-width: 56rem; margin: clamp(1rem, 6vh, 4rem) auto 0; }
 .st-key-auth_card [data-testid="stHorizontalBlock"] {
-    gap: 0; border-radius: 1rem; overflow: hidden; background: #fff;
-    border: 1px solid #dce5ec; box-shadow: 0 12px 32px rgba(23, 43, 61, .10);
+    gap: 0; border-radius: 1rem; overflow: hidden; background: var(--workspace-surface, #fff);
+    border: 1px solid var(--workspace-line, #dce5ec); box-shadow: 0 12px 32px rgba(23, 43, 61, .10);
 }
 .st-key-auth_card [data-testid="stColumn"] { align-self: stretch; }
 .st-key-auth_card [data-testid="stColumn"]:first-child { background: #172036; display: flex; flex-direction: column; justify-content: center; }
