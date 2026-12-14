@@ -73,7 +73,7 @@ WORKSPACE = {
     "我的工作": dashboard_pages.PAGES,
     "案件與報價": {
         "案件總覽": ("dashboard", "掌握案件進度、待補資料與需要人工核對的案件。"),
-        "新增來源": ("add_notes", "登錄新詢價，或將來信、逐字稿與業務筆記歸入既有案件。"),
+        "登錄單筆來源": ("add_notes", "登錄新詢價，或將來信、逐字稿與業務筆記歸入既有案件。"),
         "需求確認與補件": ("fact_check", "確認需求依據、處理資料衝突，並向客戶追補缺漏。"),
         "資料摘要": ("summarize", "負責業務整理並確認來源摘要；主管與總經理只看確認過的摘要與節錄。"),
         "報價試算": ("calculate", "依已確認的需求試算成本、售價與應送核的報價。"),
@@ -84,7 +84,7 @@ WORKSPACE = {
         "主管週報": ("bar_chart", "檢視指定期間的案件與報價摘要，並下載或寄給主管。"),
     },
     "資料與設定": {
-        "素材匯入": ("upload_file", "批次匯入來信與訪談素材，並處理待確認的來源。"),
+        "批次匯入與歸案": ("upload_file", "批次匯入來信與訪談素材，並處理待確認的來源。"),
         "歷史匯入": ("history", "匯入既有案件追蹤表，保留歷史報價及寄送資料。"),
         "設定管理": ("settings", "查閱產業規則、待提供事項與系統設定。"),
         "異動紀錄": ("receipt_long", "查閱目前公司的操作紀錄。"),
@@ -220,12 +220,12 @@ def case_picker(key):
         args.append(ACTOR)
     rows = [dict(r) for r in conn.execute(sql + " ORDER BY id DESC", args)]
     if not rows and IS_SALES:
-        st.info("目前沒有你負責的案件。新詢價請到「新增來源」登錄；指派給你的案件會出現在這裡。")
-        st.button("登錄一筆新詢價", on_click=open_page, args=("新增來源",), type="primary")
+        st.info("目前沒有你負責的案件。新詢價請到「登錄單筆來源」登錄；指派給你的案件會出現在這裡。")
+        st.button("登錄一筆新詢價", on_click=open_page, args=("登錄單筆來源",), type="primary")
         st.stop()
     if not rows:
-        st.info("此公司尚無案件，請先到「新增來源」建立。")
-        st.button("登錄一筆新詢價", on_click=open_page, args=("新增來源",), type="primary")
+        st.info("此公司尚無案件，請先到「登錄單筆來源」建立。")
+        st.button("登錄一筆新詢價", on_click=open_page, args=("登錄單筆來源",), type="primary")
         st.stop()
     focus = st.session_state.get("focus_case")
     index = next((i for i, r in enumerate(rows) if r["id"] == focus), 0)
@@ -284,7 +284,7 @@ if page == "案件總覽":
     header, action = st.columns([3, 1], vertical_alignment="center")
     header.subheader("案件清單")
     action.button("登錄新詢價", icon=":material/add:", type="primary", width="stretch",
-                  on_click=open_page, args=("新增來源",))
+                  on_click=open_page, args=("登錄單筆來源",))
     if data:
         search, stage_picker = st.columns([2, 1])
         query = search.text_input("搜尋案件", placeholder="客戶名稱、案號、業務或信箱").strip().casefold()
@@ -300,7 +300,7 @@ if page == "案件總覽":
         else:
             st.info("沒有符合條件的案件。")
     else:
-        st.info("目前還沒有案件。登錄第一筆詢價，或從「素材匯入」批次建立。")
+        st.info("目前還沒有案件。登錄第一筆詢價，或從「批次匯入與歸案」批次建立。")
     if review:
         st.subheader("待人工核對歸案")
         for r in review:
@@ -361,8 +361,8 @@ if page == "案件總覽":
             if st.button("新增別名") and a and c:
                 C.add_alias(conn, TID, a, c, ACTOR); st.success("已新增")
 
-# ---------- 新增來源 ----------
-elif page == "新增來源":
+# ---------- 登錄單筆來源 ----------
+elif page == "登錄單筆來源":
     fields = CFG.all_fields(tenant["industry"])
     if GEMINI_KEY:
         with st.expander("錄音轉逐字稿（AI）", icon=":material/mic:"):
@@ -952,8 +952,8 @@ elif page == "核准與寄送":
             if b2.button("確認未送達（可重寄）", key=f"un2{o['id']}"):
                 resolve_uncertain(conn, CFG, TID, o["id"], False, today, ACTOR, note); st.rerun()
 
-# ---------- 素材匯入 ----------
-elif page == "素材匯入":
+# ---------- 批次匯入與歸案 ----------
+elif page == "批次匯入與歸案":
     st.caption("電子報與自動回覆會隔離不建案；重複轉寄只計一次；寄件人信箱對上窗口信箱、或內文公司名稱明確唯一的，才會自動歸入既有案件；"
                "其餘放在下方待歸案，並附規則建議供確認（不會自動歸入）。")
     st.caption("文字檔的來源類型與日期會從檔名與內容判斷（筆記_業務_MMDD.txt、錄音_MMDD_HHMM.txt、「錄音日期：」）。"
@@ -962,24 +962,25 @@ elif page == "素材匯入":
     from casemgr import app_settings as _AS
     _boxes = secret("mailboxes") or {}
     box, _why = _AS.mailbox_for(conn, TID, _boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
-    with st.container(border=True):
-        if box is None:
-            st.caption(f"公司信箱自動收信：未啟用（{_why}）。")
-        else:
-            st.markdown(f"**公司信箱自動收信**　{MF.mask_address(box.user)}／{box.folder}")
-            last = conn.execute("SELECT at, detail FROM events WHERE tenant_id=? AND kind=? ORDER BY id DESC LIMIT 1",
-                                (TID, MF.EVENT_KIND)).fetchone()
-            st.caption("只讀取、不會標成已讀；收進來的信和上傳 .eml 走同一套隔離、去重與歸案規則。"
-                       + (f"上次收信 {last['at']} UTC，收到 {json.loads(last['detail']).get('count', 0)} 封。" if last else "尚未收過信。"))
-            if st.button("立即收信", icon=":material/mail:"):
-                with st.spinner("收信中…"):
-                    r = MF.fetch_new(conn, CFG, TID, box, ACTOR, today)
-                if r["錯誤"]:
-                    st.error(r["錯誤"])
-                if r["收到"] or not r["錯誤"]:
-                    st.success(f"收到 {r['收到']} 封新信。")
-                if r["結果"]:
-                    st.dataframe(pd.DataFrame(r["結果"]).drop(columns=["來源ID"]), hide_index=True)
+    if not IS_SALES:   # 公司信箱收進來的信由主管歸案
+        with st.container(border=True):
+            if box is None:
+                st.caption(f"公司信箱自動收信：未啟用（{_why}）。")
+            else:
+                st.markdown(f"**公司信箱自動收信**　{MF.mask_address(box.user)}／{box.folder}")
+                last = conn.execute("SELECT at, detail FROM events WHERE tenant_id=? AND kind=? ORDER BY id DESC LIMIT 1",
+                                    (TID, MF.EVENT_KIND)).fetchone()
+                st.caption("只讀取、不會標成已讀；收進來的信和上傳 .eml 走同一套隔離、去重與歸案規則。"
+                           + (f"上次收信 {last['at']} UTC，收到 {json.loads(last['detail']).get('count', 0)} 封。" if last else "尚未收過信。"))
+                if st.button("立即收信", icon=":material/mail:"):
+                    with st.spinner("收信中…"):
+                        r = MF.fetch_new(conn, CFG, TID, box, ACTOR, today)
+                    if r["錯誤"]:
+                        st.error(r["錯誤"])
+                    if r["收到"] or not r["錯誤"]:
+                        st.success(f"收到 {r['收到']} 封新信。")
+                    if r["結果"]:
+                        st.dataframe(pd.DataFrame(r["結果"]).drop(columns=["來源ID"]), hide_index=True)
     c1, c2 = st.columns(2)
     kind_opt = c1.selectbox("文字檔來源類型", ["自動判斷", "業務筆記", "錄音逐字稿"])
     date_opt = c2.date_input("檔名沒有日期時使用的發言日期", value=None)
@@ -993,9 +994,14 @@ elif page == "素材匯入":
                 results.append(ingest_file(conn, CFG, TID, f.name, f.getvalue(), ACTOR,
                                            None if kind_opt == "自動判斷" else kind_opt, date_opt, base_date=today))
         st.dataframe(pd.DataFrame(results), hide_index=True, use_container_width=True)
-    pending = unassigned_sources(conn, TID)
+    pending = unassigned_sources(conn, TID, ACTOR if IS_SALES else None)
     st.subheader(f"待歸案來源（{len(pending)}）")
-    cases_ = [dict(r) for r in conn.execute("SELECT id, case_no, company_name FROM cases WHERE tenant_id=? ORDER BY id DESC", (TID,))]
+    if IS_SALES:
+        st.caption("只列出你自己匯入、系統沒有自動歸案的來源；只能歸入你負責的案件，或建立由你負責的新案件。"
+                   "公司信箱收進來的信由主管歸案。")
+    cases_ = [dict(r) for r in conn.execute(
+        "SELECT id, case_no, company_name FROM cases WHERE tenant_id=?" + (" AND owner=?" if IS_SALES else "")
+        + " ORDER BY id DESC", (TID, ACTOR) if IS_SALES else (TID,))]
     if len(pending) > _PENDING_MAX:
         st.info(f"待歸案較多，只顯示前 {_PENDING_MAX} 筆；其餘請先處理上面這些。")
     # 建議是即時用規則算的（不寫入資料庫）；結果暫存在本次登入的 session，key 含公司、來源內容指紋與案件狀態指紋，
@@ -1040,7 +1046,7 @@ elif page == "素材匯入":
                     if st.button(f"採用建議：歸入 {safe_text(sug.case_no)} {safe_text(sug.company)}", key=f"ad{srow['id']}",
                                  type=btn_type, disabled=not redo_ok):
                         try:
-                            assign_source(conn, TID, srow["id"], ACTOR, case_id=sug.case_id); st.rerun()
+                            assign_source(conn, TID, srow["id"], ACTOR, case_id=sug.case_id, as_sales=IS_SALES); st.rerun()
                         except C.CaseError as e:
                             st.error(str(e))
                 elif sug.action == "create_new":
@@ -1048,7 +1054,7 @@ elif page == "素材匯入":
                                  disabled=not redo_ok):
                         try:
                             assign_source(conn, TID, srow["id"], ACTOR, company=sug.company,
-                                          contact_email=sug.contact_email); st.rerun()
+                                          contact_email=sug.contact_email, as_sales=IS_SALES); st.rerun()
                         except C.CaseError as e:
                             st.error(str(e))
             mode = st.radio("歸案方式", ["歸入既有案件", "建立新案件"], index=mode_idx, key=f"m{srow['id']}", horizontal=True)
@@ -1057,16 +1063,18 @@ elif page == "素材匯入":
                     target = st.selectbox("案件", opts, key=f"c{srow['id']}",
                                           format_func=lambda r: safe_text(f"{r['case_no']} {r['company_name']}"))
                     if st.button("歸案", key=f"b{srow['id']}"):
-                        assign_source(conn, TID, srow["id"], ACTOR, case_id=target["id"]); st.rerun()
+                        assign_source(conn, TID, srow["id"], ACTOR, case_id=target["id"], as_sales=IS_SALES); st.rerun()
                 else:
                     comp = st.text_input("客戶公司", value=sug.company if sug.action == "create_new" else "", key=f"co{srow['id']}")
                     em = st.text_input("登記信箱（沒有可留空）", value=sug.contact_email if sug.action == "create_new" else "",
                                        key=f"em{srow['id']}")
                     if st.button("建立並歸案", key=f"nb{srow['id']}"):
-                        assign_source(conn, TID, srow["id"], ACTOR, company=comp, contact_email=em); st.rerun()
+                        assign_source(conn, TID, srow["id"], ACTOR, company=comp, contact_email=em, as_sales=IS_SALES); st.rerun()
             except C.CaseError as e:
                 st.error(str(e))
-    st.caption("歸案後，到「需求確認與補件」或「新增來源」把信中的需求填成欄位候選值。")
+    st.caption("歸案後，到「需求確認與補件」或「登錄單筆來源」把信中的需求填成欄位候選值。")
+    if IS_SALES:
+        st.stop()
     st.subheader("匯入擷取候選值檔（JSON）")
     st.caption("欄位由業務從素材擷取（每個值附原句），系統負責歸案、依來源優先排序、標出衝突與約數、列缺漏與補件信。"
                "匯入後仍要在「需求確認與補件」逐欄確認才能試算。格式見 replay/新案候選_1014.json。")

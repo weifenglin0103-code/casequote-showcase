@@ -212,7 +212,7 @@ def test_zero_amount_items_not_listed_to_customer(conn):
     assert "燈光" not in [s["label"] for s in customer_quote_data(conn, CFG, tid, qid)["services"]]
 
 
-# ---------- 素材匯入 ----------
+# ---------- 批次匯入與歸案 ----------
 
 @pytest.fixture
 def conn():

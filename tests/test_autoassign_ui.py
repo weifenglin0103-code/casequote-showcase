@@ -67,7 +67,7 @@ def _login(at):
 
 
 def _open_page(at):
-    next(b for b in at.button if b.key == "nav_素材匯入").click().run()
+    next(b for b in at.button if b.key == "nav_批次匯入與歸案").click().run()
 
 
 def _start():
@@ -168,7 +168,7 @@ def test_round3_redo_warning_cache_and_confirm_text(app):
     next(b for b in at.button if b.key == f"ub{sid}").click().run()
     assert any(r["id"] == sid for r in unassigned_sources(conn, t))
     # 再回待歸案：曾被解除歸案 → 警告、次要色按鈕、勾選前不能按
-    next(b for b in at.button if b.key == "nav_素材匯入").click().run()
+    next(b for b in at.button if b.key == "nav_批次匯入與歸案").click().run()
     assert not at.exception
     assert any("曾被解除歸案" in w.value for w in at.warning)
     btn = next(b for b in at.button if b.key == f"ad{sid}")

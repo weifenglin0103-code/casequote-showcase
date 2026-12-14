@@ -175,7 +175,7 @@ def detect_suspicious(body: str, patterns) -> list[str]:
 def register_source(conn, tenant_id: int, case_id: Optional[int], kind: str, received_on: date,
                     body: str, ref: str = "", sender: str = "", sent_at: str = "",
                     message_id: str = "", suspicious_patterns=(),
-                    body_for_fingerprint: Optional[str] = None) -> tuple[int, bool]:
+                    body_for_fingerprint: Optional[str] = None, imported_by: str = "") -> tuple[int, bool]:
     """保存來源證據。重複轉寄仍保存一份紀錄，但標記 duplicate_of，只計一次。
     轉寄信請以原寄件人、原發送時間與原文（body_for_fingerprint）計算指紋。"""
     if kind not in SOURCE_PRIORITY:
@@ -186,9 +186,9 @@ def register_source(conn, tenant_id: int, case_id: Optional[int], kind: str, rec
     flags = detect_suspicious(body, suspicious_patterns) if kind == "客戶來信" else []
     cur = conn.execute(
         "INSERT INTO sources (tenant_id, case_id, kind, ref, received_on, fingerprint, duplicate_of, body,"
-        " suspicious, suspicious_reason, sender) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        " suspicious, suspicious_reason, sender, imported_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
         (tenant_id, case_id, kind, ref, received_on.isoformat(), fp, first["id"] if first else None, body,
-         int(bool(flags)), "、".join(flags) or None, safe_email(sender)),
+         int(bool(flags)), "、".join(flags) or None, safe_email(sender), imported_by or None),
     )
     if flags and first is None:
         log_event(conn, tenant_id, case_id, "可疑來信", "系統", ref=ref, reasons=flags)

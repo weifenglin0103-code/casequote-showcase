@@ -239,9 +239,10 @@ MIGRATIONS = {
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
               "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
     "sources": {"suspicious": "INTEGER NOT NULL DEFAULT 0", "suspicious_reason": "TEXT",
-                "sender": "TEXT"},   # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
-    "candidates": {"extractor": "TEXT"},
-    "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT"},   # 業務自排的下次跟進日   # 'AI'＝AI 建議值；空白＝規則或人工登錄
+                "sender": "TEXT",    # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
+                "imported_by": "TEXT"},   # 上傳或匯入的人；業務只看得到自己匯入的待歸案來源
+    "candidates": {"extractor": "TEXT"},   # 'AI'＝AI 建議值；空白＝規則或人工登錄
+    "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT"},   # 業務自排的下次跟進日
 }
 
 

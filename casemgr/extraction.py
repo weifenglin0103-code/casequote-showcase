@@ -10,7 +10,7 @@
    "review_note": 需人工核對的原因（可省略）,
    "sources": [{"file": 素材檔名, "candidates": [{"field": 欄位代碼, "value": 值, "quote": 原句, "approximate": true/false}]}]}
 ]}}
-來源檔要先在「素材匯入」匯入；候選值的日期用該來源的發言或來信日期。
+來源檔要先在「批次匯入與歸案」匯入；候選值的日期用該來源的發言或來信日期。
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def import_candidates(conn, cfg, tenant_id: int, specs: list[dict], actor: str) 
                                " AND duplicate_of IS NULL ORDER BY id LIMIT 1",
                                (tenant_id, "%" + src["file"])).fetchone()
             if row is None:
-                raise C.CaseError(f"找不到素材 {src['file']}，請先在「素材匯入」匯入")
+                raise C.CaseError(f"找不到素材 {src['file']}，請先在「批次匯入與歸案」匯入")
             if row["case_id"] != cid:
                 assign_source(conn, tenant_id, row["id"], actor, case_id=cid)
             said = date.fromisoformat(row["received_on"])

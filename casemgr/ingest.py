@@ -174,7 +174,7 @@ def ingest_file(conn, cfg: Config, tenant_id: int, filename: str, content: bytes
         sid, dup = register_source(conn, tenant_id, case["id"] if case else None, "客戶來信",
                                    m["received_on"] or text_date or base_date or date.today(), m["body"], ref=filename,
                                    sender=orig["sender"], sent_at=orig["sent_at"], body_for_fingerprint=orig["body"],
-                                   suspicious_patterns=cfg.common.suspicious_patterns)
+                                   suspicious_patterns=cfg.common.suspicious_patterns, imported_by=actor)
         res["來源ID"] = sid
         if dup:
             res["結果"] = "重複轉寄，已保存紀錄但只計一次"
@@ -197,7 +197,8 @@ def ingest_file(conn, cfg: Config, tenant_id: int, filename: str, content: bytes
         # 業務筆記、逐字稿是內部人員上傳（external_mail=False）；內文若貼了外部來信標頭，suggest_assignment 會自動視為外部來信
         sug = suggest_assignment(conn, tenant_id, body=text, cfg=cfg, external_mail=False, sender_verified=False)
         case = get_case(conn, tenant_id, sug.case_id) if sug.auto_assignable else None
-        sid, dup = register_source(conn, tenant_id, case["id"] if case else None, kind, said_on, text, ref=filename)
+        sid, dup = register_source(conn, tenant_id, case["id"] if case else None, kind, said_on, text, ref=filename,
+                                   imported_by=actor)
         if dup:
             note = "重複檔案，只計一次"
         elif case:
@@ -251,24 +252,39 @@ def ingest_zip(conn, cfg: Config, tenant_id: int, content: bytes, actor: str,
     return out
 
 
-def unassigned_sources(conn, tenant_id: int) -> list:
-    return conn.execute("SELECT * FROM sources WHERE tenant_id=? AND case_id IS NULL AND duplicate_of IS NULL"
-                        " ORDER BY received_on", (tenant_id,)).fetchall()
+def unassigned_sources(conn, tenant_id: int, imported_by: Optional[str] = None) -> list:
+    """待歸案來源；imported_by 有值時只列這個人匯入的（業務檢視）。"""
+    sql = "SELECT * FROM sources WHERE tenant_id=? AND case_id IS NULL AND duplicate_of IS NULL"
+    args: list = [tenant_id]
+    if imported_by is not None:
+        sql += " AND imported_by=?"
+        args.append(imported_by)
+    return conn.execute(sql + " ORDER BY received_on", args).fetchall()
 
 
 def assign_source(conn, tenant_id: int, source_id: int, actor: str, case_id: Optional[int] = None,
-                  company: str = "", contact_email: str = "") -> int:
-    """把待歸案來源指定到既有案件，或以公司＋登記信箱建立／歸入案件。回傳案件 ID。"""
+                  company: str = "", contact_email: str = "", as_sales: bool = False) -> int:
+    """把待歸案來源指定到既有案件，或以公司＋登記信箱建立／歸入案件。回傳案件 ID。
+    as_sales=True（業務）：只能處理自己匯入的來源、只能歸入自己負責的案件；新建的案件由自己負責。"""
     src = conn.execute("SELECT * FROM sources WHERE id=? AND tenant_id=?", (source_id, tenant_id)).fetchone()
     if src is None:
         raise CaseError("找不到來源")
+    if as_sales and src["imported_by"] != actor:
+        raise CaseError("只能歸案自己匯入的來源；其他來源請主管處理")
     if case_id is not None:
-        get_case(conn, tenant_id, case_id)
+        case = get_case(conn, tenant_id, case_id)
+        if as_sales and case["owner"] != actor:
+            raise CaseError("只能歸入自己負責的案件")
     else:
         if not company.strip():
             raise CaseError("請選擇既有案件或填寫客戶公司")
         case_id = find_or_create_case(conn, tenant_id, company, contact_email or None,
                                       date.fromisoformat(src["received_on"]), actor).case_id
+        if as_sales:
+            conn.execute("UPDATE cases SET owner=? WHERE id=? AND owner IS NULL", (actor, case_id))
+            if get_case(conn, tenant_id, case_id)["owner"] != actor:
+                conn.rollback()
+                raise CaseError("這家客戶已有其他業務負責的案件，請主管歸案")
     conn.execute("UPDATE sources SET case_id=? WHERE id=?", (case_id, source_id))
     conn.execute("UPDATE sources SET case_id=? WHERE duplicate_of=?", (case_id, source_id))
     log_event(conn, tenant_id, case_id, "來源歸案", actor, source_id=source_id, ref=src["ref"])

@@ -95,3 +95,25 @@ def test_mailbox_settings(ctx):
     assert AS.mailbox_for(c, tid, secret) == (None, "已在管理後台關閉收信")
     with pytest.raises(C.CaseError, match="15～1440"):
         AS.set_mailbox(c, tid, True, "x", 3, 5, "管理者")
+
+
+def test_sales_sees_and_assigns_only_own_imports(ctx):
+    from casemgr.ingest import assign_source, unassigned_sources
+    c, tid, a = ctx      # a：業務B 負責
+    s1, _ = C.register_source(c, tid, None, "業務筆記", TODAY, "甲公司想詢價", ref="n1.txt", imported_by="業務B")
+    s2, _ = C.register_source(c, tid, None, "業務筆記", TODAY, "乙公司想詢價", ref="n2.txt", imported_by="業務C")
+    assert [r["id"] for r in unassigned_sources(c, tid, "業務B")] == [s1]
+    assert {r["id"] for r in unassigned_sources(c, tid)} == {s1, s2}
+    with pytest.raises(C.CaseError, match="自己匯入"):
+        assign_source(c, tid, s2, "業務B", case_id=a, as_sales=True)
+    b = C.find_or_create_case(c, tid, "暖丘寵物", "pet@nuanqiu.example", TODAY, "x").case_id
+    c.execute("UPDATE cases SET owner='業務C' WHERE id=?", (b,))
+    with pytest.raises(C.CaseError, match="自己負責"):
+        assign_source(c, tid, s1, "業務B", case_id=b, as_sales=True)
+    cid = assign_source(c, tid, s1, "業務B", company="新客戶甲", as_sales=True)
+    assert C.get_case(c, tid, cid)["owner"] == "業務B"
+    with pytest.raises(C.CaseError, match="其他業務"):
+        s3, _ = C.register_source(c, tid, None, "業務筆記", TODAY, "暖丘又來信", ref="n3.txt", imported_by="業務B")
+        assign_source(c, tid, s3, "業務B", company="暖丘寵物", contact_email="pet@nuanqiu.example", as_sales=True)
+    assert C.get_case(c, tid, b)["owner"] == "業務C"
+    assign_source(c, tid, s2, "主管A", case_id=a)     # 主管不受限

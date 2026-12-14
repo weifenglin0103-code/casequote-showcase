@@ -319,8 +319,9 @@ def notifications(conn, cfg: Config, tenant_id: int, me: dict, as_of: date) -> l
                        "level": "error"})
         out.append({"label": "摘要草稿待確認", "count": pending_count(conn, tenant_id, name), "page": "資料摘要",
                     "level": "info"})
-    if role == ROLE_MANAGER:
-        n = conn.execute("SELECT COUNT(*) FROM sources WHERE tenant_id=? AND case_id IS NULL AND duplicate_of IS NULL",
-                         (tenant_id,)).fetchone()[0]
-        out.append({"label": "來源待歸案", "count": n, "page": "素材匯入", "level": "info"})
+    if role == ROLE_MANAGER or mine:
+        sql = "SELECT COUNT(*) FROM sources WHERE tenant_id=? AND case_id IS NULL AND duplicate_of IS NULL"
+        args = (tenant_id,) if role == ROLE_MANAGER else (tenant_id, name)
+        n = conn.execute(sql + ("" if role == ROLE_MANAGER else " AND imported_by=?"), args).fetchone()[0]
+        out.append({"label": "來源待歸案", "count": n, "page": "批次匯入與歸案", "level": "info"})
     return [n for n in out if n["count"]]
