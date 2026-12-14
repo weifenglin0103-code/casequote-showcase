@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:06** — **錄音轉逐字稿前須勾選受訪者同意；資料摘要草稿超過 2 天未確認列入待辦並寄到期提醒給負責業務** — Claude (`8e52dd9`)
+  - 異動檔案：`casemgr/report.py`, `casemgr/workspace.py`, `tests/test_digests.py`
 - **09:05** — **試寄（報價、補件信、跟進信、週報改寄測試信箱，限頻）、每位員工每日寄給客戶上限、AI 每人每小時使用上限** — Claude (`2c678a5`)
   - 異動檔案：`README.md`, `casemgr/ai_quota.py`, `casemgr/mailer.py`, `casemgr/workflow.py`, `casemgr/workspace.py`, `tests/test_mail_throttle.py`
 - **09:03** — **AI 跟進信：下一步建議加上風險看法與跟進信草稿，負責業務修改後可寄給客戶（同內容不重寄，寄出後開始算追問期限）** — Claude (`8fcb945`)
