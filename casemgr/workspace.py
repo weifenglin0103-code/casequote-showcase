@@ -423,7 +423,7 @@ elif page == "需求確認與補件":
     RO = not DG.is_owner(conn, TID, case["id"], ACTOR)    # 非負責業務（主管）只能看
     if RO:
         st.info(f"需求確認與補件由負責業務「{case['owner'] or '未指定'}」處理，你在這頁只能檢視。"
-                "要換人處理，請到「工作台」的改派。", icon=":material/visibility:")
+                "要換人處理，請到「案件總覽」的「改派負責業務」。", icon=":material/visibility:")
     from casemgr import deal_score as DS
     _sc = DS.score_case(conn, CFG, TID, case["id"], today)
     with st.expander(f"成交機率（規則估算）：{_sc['score']}%・{_sc['level']}", icon=":material/speed:"):
