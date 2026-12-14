@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **11:54** — **跨公司素材批次歸檔改為展示用：Secrets 設 DEMO_TOOLS = false 即從管理後台隱藏（未設定維持顯示）** — Claude (`0ef5deb`)
+  - 異動檔案：`casemgr/login_page.py`, `casemgr/runtime.py`, `tests/test_bulk_import.py`
 - **11:27** — **搬移 Apps Script 功能：主管督導（高風險標記、站內提醒與已讀）、業務自排下次跟進日（含寄信後跟進）、管理後台測試 Gemini 連線、寄信模式與收信信箱改在畫面設定（帳密仍在 Secrets）** — Claude (`24761da`)
   - 異動檔案：`casemgr/app_settings.py`, `casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/report.py`, `casemgr/supervision.py`, `casemgr/workspace.py`, `tests/test_supervision.py`
 - **11:00** — **「待業務確認」擱置天數改從來源匯入系統那天起算；主管每日提醒彙總信加入待業務確認清單（沒有到期項目但有待確認時也會寄）** — Claude (`d7564c7`)
