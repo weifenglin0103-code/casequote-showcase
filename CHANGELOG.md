@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:41** — **管理後台「系統狀態」：檢查 Supabase 設定、金鑰種類、Storage 與帳號資料表讀寫（不顯示金鑰），顯示上次備份結果並可立即備份；金鑰錯誤不再被當成「還沒有備份」** — Claude (`a76a04c`)
+  - 異動檔案：`casemgr/db_sync.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `casemgr/supabase_check.py`, `tests/test_supabase_check.py`
 - **09:37** — **深色模式：頂端列也跟著換色** — Claude (`602a321`)
   - 異動檔案：`casemgr/ui.py`
 - **09:35** — **深色模式：改由瀏覽器偵測主題並即時換色，切換主題不必重新整理** — Claude (`f02235f`)
