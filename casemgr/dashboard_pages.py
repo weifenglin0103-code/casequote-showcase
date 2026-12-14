@@ -102,6 +102,16 @@ def _workbench(conn, cfg, tid, me, today):
     with c2:
         st.subheader("近 6 個月成交金額")
         _won_trend(conn, tid, today)
+    from . import deal_score as DS
+    st.subheader("成交機率偏低（規則估算）")
+    st.caption("依規則估算、非統計預測，進行中案件分數最低的 8 件；到「需求確認與補件」看完整加減分原因與 AI 建議。")
+    low = DS.low_list(conn, cfg, tid, today)
+    if low:
+        st.dataframe(pd.DataFrame(low).drop(columns=["_id"]), width="stretch", hide_index=True,
+                     column_config={"成交機率": st.column_config.ProgressColumn("成交機率", format="%d%%",
+                                                                              min_value=0, max_value=100)})
+    else:
+        st.caption("目前沒有進行中的案件。")
     if role == D.ROLE_MANAGER:
         with st.expander("員工帳號與邀請碼"):
             from .invite_ui import invite_panel

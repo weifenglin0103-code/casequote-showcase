@@ -400,6 +400,13 @@ elif page == "新增來源":
 # ---------- 需求確認與補件 ----------
 elif page == "需求確認與補件":
     case = case_picker("rq")
+    from casemgr import deal_score as DS
+    _sc = DS.score_case(conn, CFG, TID, case["id"], today)
+    with st.expander(f"成交機率（規則估算）：{_sc['score']}%・{_sc['level']}", icon=":material/speed:"):
+        st.progress(_sc["score"] / 100)
+        for f in _sc["factors"]:
+            st.markdown(f"- {safe_text(f)}")
+        st.caption("階段基準分乘上各項係數，限制在 1～99%；只用於排序與警示，不是預測。")
     gemini_key = GEMINI_KEY
     if gemini_key:
         with st.expander("下一步建議（AI）", icon=":material/lightbulb:"):
