@@ -831,8 +831,9 @@ elif page == "報價試算":
         with st.expander(f"加購品項（{len(ind.addons)} 項，依產業設定「加購品項」分頁）", expanded=False):
             for a in ind.addons:
                 cc1, cc2 = st.columns([3, 1])
-                cc1.markdown(f"**{a['label']}**　單位成本 {a['unit_cost']:,} 元／{a['unit'] or '個'}"
-                             + (f"　<span style='color:gray'>{a['note']}</span>" if a["note"] else ""),
+                # 品項名稱與備註來自上傳的產業設定檔：去掉 HTML／Markdown 特殊字元再顯示，避免設定檔夾帶指令碼
+                cc1.markdown(f"**{safe_text(a['label'])}**　單位成本 {a['unit_cost']:,} 元／{safe_text(a['unit'] or '個')}"
+                             + (f"　<span style='color:gray'>{safe_text(a['note'])}</span>" if a["note"] else ""),
                              unsafe_allow_html=True)
                 picks[a["code"]] = cc2.number_input("數量", min_value=0, step=1, key=f"addon_{case['id']}_{a['code']}",
                                                     label_visibility="collapsed")
