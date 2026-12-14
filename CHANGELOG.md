@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **11:27** — **搬移 Apps Script 功能：主管督導（高風險標記、站內提醒與已讀）、業務自排下次跟進日（含寄信後跟進）、管理後台測試 Gemini 連線、寄信模式與收信信箱改在畫面設定（帳密仍在 Secrets）** — Claude (`24761da`)
+  - 異動檔案：`casemgr/app_settings.py`, `casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/report.py`, `casemgr/supervision.py`, `casemgr/workspace.py`, `tests/test_supervision.py`
 - **11:00** — **「待業務確認」擱置天數改從來源匯入系統那天起算；主管每日提醒彙總信加入待業務確認清單（沒有到期項目但有待確認時也會寄）** — Claude (`d7564c7`)
   - 異動檔案：`casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/reminders.py`, `tests/test_bulk_import.py`
 - **10:55** — **AI 擷取顯示進度條（第 i／n 份來源）與耗時、最慢一份秒數、實際使用的模型** — Claude (`aaba58a`)
