@@ -234,7 +234,11 @@ st.html("""<style>
   [data-cq-theme="dark"] .st-key-bottom_nav { background: #10141c; }
   .st-key-bottom_nav button { min-height: 44px; padding: 2px 4px; font-size: 12px; }
   .stMainBlockContainer, .block-container { padding-bottom: 96px !important; padding-left: .8rem; padding-right: .8rem; }
-  .st-key-case_header { top: 2.8rem; }
+  .st-key-case_header { position: static; }
+  [data-testid="stHorizontalBlock"]:has(> div [data-testid="stMetric"]) { flex-wrap: wrap; gap: 8px; }
+  [data-testid="stHorizontalBlock"]:has(> div [data-testid="stMetric"]) > div { min-width: calc(50% - 8px) !important; flex: 1 1 calc(50% - 8px) !important; }
+  .workspace-page-heading { padding: 14px 16px !important; }
+  .workspace-page-heading p { display: none; }
   .stButton button { min-height: 44px; }
 }
 </style>""")
