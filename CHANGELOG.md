@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **14:07** — **管理者同步到 Supabase 的 casemgr_admins 資料表（新增、設定密碼、撤銷即時寫入，啟動時還原）；系統狀態檢查加入該表；建表語法 docs/supabase_admins.sql** — Claude (`ef17316`)
+  - 異動檔案：`casemgr/admin_store.py`, `casemgr/cred_store.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `casemgr/supabase_check.py`, `docs/supabase_admins.sql`, `tests/test_admin_extras.py`
 - **13:53** — **修正公司管理頁「每月素材匯入額度」TypeError：公司選單改用 dict** — Claude (`8c9bdac`)
   - 異動檔案：`casemgr/login_page.py`
 - **13:47** — **多位管理者（主管理者新增／撤銷、設定碼自設密碼）、每家公司每月素材匯入額度、歷史匯入原檔封存、公司批次匯入草稿** — Claude (`3698e27`)
