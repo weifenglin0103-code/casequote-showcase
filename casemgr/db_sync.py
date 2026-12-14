@@ -33,8 +33,9 @@ class StorageBackup:
 
     def download(self, name: str) -> Optional[bytes]:
         r = self.s.get(f"{self.base}/{BUCKET}/{name}", timeout=30)
-        if r.status_code in (400, 404):
-            return None                      # 還沒有任何備份
+        if r.status_code == 404 or (r.status_code == 400 and "not_found" in r.text.replace(" ", "").lower()
+                                    or r.status_code == 400 and "notfound" in r.text.replace(" ", "").lower()):
+            return None                      # 還沒有任何備份；其他 400（例如金鑰錯誤）要報錯，不能當成沒有備份
         r.raise_for_status()
         return r.content
 

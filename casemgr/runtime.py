@@ -1,6 +1,7 @@
 """Shared configuration and database for both Streamlit portals."""
 
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
@@ -107,7 +108,10 @@ def sync_db() -> None:
             syncer.synced_changes = syncer.synced_changes if syncer.synced_changes is not None else conn.total_changes
         if syncer.maybe_upload(conn, force=force):
             syncer.initial_upload = False
+            syncer.last_ok = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            syncer.last_error = None
     except Exception as e:  # noqa: BLE001
+        syncer.last_error = f"{type(e).__name__}: {e}"[:300]
         print(f"資料庫備份到 Supabase 失敗：{type(e).__name__}: {e}")
 
 

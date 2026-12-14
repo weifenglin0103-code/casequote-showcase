@@ -252,7 +252,8 @@ def render_admin(conn, admin_hash: Optional[str]) -> None:
 def _account_list(conn) -> None:
     pending = A.list_accounts(conn, A.PENDING)
     active = A.list_accounts(conn, A.ACTIVE)
-    invites, requests, accounts, companies = st.tabs(["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理"])
+    invites, requests, accounts, companies, status = st.tabs(
+        ["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態"])
     with invites:
         from .invite_ui import invite_panel
         invite_panel(conn, {"admin": True, "name": A.ADMIN_NAME}, key="admin_inv")
@@ -284,6 +285,8 @@ def _account_list(conn) -> None:
                     _act(lambda: A.remove_account(conn, a["staff_id"]))
     with companies:
         _company_admin(conn)
+    with status:
+        _system_status(conn)
 
 
 def _config_dir():
@@ -334,6 +337,36 @@ def _demo_panel(conn, cfg) -> None:
             n = sum(DD.remove_demo(conn, rows[c]["id"]) for c in pick)
             st.session_state[_FLASH] = f"已移除 {n} 件示範案件，真實資料不受影響。"
             st.rerun()
+
+
+def _system_status(conn) -> None:
+    """Supabase 連線檢查（不顯示金鑰內容）與立即備份。"""
+    from .runtime import db_syncer, get_conn, secret
+    from .supabase_check import run
+    st.caption("檢查 Streamlit 與 Supabase 的連線：Secrets 是否設定、金鑰種類、Storage 與帳號資料表能否讀寫。不會顯示任何金鑰內容。")
+    if st.button("開始檢查", key="sb_check", type="primary"):
+        with st.spinner("檢查中…"):
+            rows = run(secret)
+        for r in rows:
+            (st.success if r["ok"] else st.error)(f"{r['項目']}：{r['結果']}")
+    syncer = db_syncer()
+    st.markdown("**資料庫備份**")
+    if syncer.store is None:
+        st.warning("沒有讀到 Supabase 設定，資料庫不會備份；App 重啟後資料會消失。")
+    else:
+        st.caption(f"上次成功備份：{getattr(syncer, 'last_ok', None) or '這次啟動後還沒備份過'}")
+        if getattr(syncer, "last_error", None):
+            st.error(f"上次備份失敗：{syncer.last_error}")
+        if st.button("立即備份", key="sb_backup"):
+            try:
+                syncer.maybe_upload(get_conn(), force=True)
+                from datetime import datetime, timezone
+                syncer.last_ok = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+                syncer.last_error = None
+                st.success("已上傳 latest.db 與今日備份。")
+            except Exception as e:  # noqa: BLE001
+                syncer.last_error = f"{type(e).__name__}: {e}"[:300]
+                st.error(f"備份失敗：{syncer.last_error}")
 
 
 def _company_admin(conn) -> None:
