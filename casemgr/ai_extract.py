@@ -156,8 +156,9 @@ def processed_sources(conn, tenant_id: int, case_id: int) -> set[int]:
 
 def extract_case(conn, cfg: Config, tenant_id: int, case_id: int, actor: str, api_key: str,
                  model: str = DEFAULT_MODEL, caller: Optional[Callable[[str], list]] = None,
-                 redo: bool = False) -> dict:
-    """對本案還沒跑過 AI 的來源擷取建議值。回傳 {"來源數", "新增", "丟掉": [...]}。"""
+                 redo: bool = False, progress: Optional[Callable[[int, int, float], None]] = None) -> dict:
+    """對本案還沒跑過 AI 的來源擷取建議值。回傳 {"來源數", "新增", "丟掉", "耗時", "最慢", "模型"}。
+    progress(完成數, 總數, 該份秒數) 在每份來源回來時呼叫（主執行緒）。"""
     get_case(conn, tenant_id, case_id)
     fields = cfg.all_fields(get_tenant(conn, tenant_id)["industry"])
     done = set() if redo else processed_sources(conn, tenant_id, case_id)
@@ -168,12 +169,30 @@ def extract_case(conn, cfg: Config, tenant_id: int, case_id: int, actor: str, ap
     rows = [s for s in rows if s["id"] not in done and (s["body"] or "").strip()]
     bodies = {s["id"]: mask(s["body"])[:MAX_BODY] for s in rows}
     # 各來源同時送 AI（最多 4 個並行），結果再依序寫入資料庫
-    from concurrent.futures import ThreadPoolExecutor
+    import time
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    def timed(prompt):
+        t = time.monotonic()
+        res = caller(prompt)
+        return res, time.monotonic() - t
+
+    t0, slowest = time.monotonic(), 0.0
     with ThreadPoolExecutor(max_workers=min(4, len(rows) or 1)) as ex:
-        futures = {s["id"]: ex.submit(caller, build_prompt(fields, bodies[s["id"]])) for s in rows}
+        futures = {s["id"]: ex.submit(timed, build_prompt(fields, bodies[s["id"]])) for s in rows}
+        for i, f in enumerate(as_completed(futures.values()), 1):
+            try:
+                secs = f.result()[1]
+            except Exception:  # noqa: BLE001  錯誤留到下面依序處理
+                secs = 0.0
+            slowest = max(slowest, secs)
+            if progress:
+                progress(i, len(rows), secs)
+    out["耗時"], out["最慢"] = round(time.monotonic() - t0, 1), round(slowest, 1)
+    out["模型"] = _working.get(model, model)
     for s in rows:
         body = bodies[s["id"]]
-        ok, dropped = vet(fields, futures[s["id"]].result(), body)
+        ok, dropped = vet(fields, futures[s["id"]].result()[0], body)
         have = {(r["field"], r["value"]) for r in conn.execute(
             "SELECT field, value FROM candidates WHERE source_id=?", (s["id"],))}
         added = 0

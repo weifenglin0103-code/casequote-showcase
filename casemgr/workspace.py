@@ -486,17 +486,24 @@ elif page == "需求確認與補件":
                        "送出前會遮罩信箱與電話，可疑來信不送。")
             if st.button("開始擷取", key="ai_run"):
                 from casemgr import ai_extract as AI
-                with st.spinner("AI 擷取中…"):
-                    try:
-                        AQ.take(conn, TID, ACTOR, "擷取建議值")
-                        r = AI.extract_case(conn, CFG, TID, case["id"], ACTOR, gemini_key,
-                                            secret("GEMINI_MODEL") or AI.DEFAULT_MODEL)
-                        st.success(f"處理 {r['來源數']} 份來源，新增 {r['新增']} 個建議值。"
-                                   + ("" if r["來源數"] else "（本案來源都跑過了）"))
-                        if r["丟掉"]:
-                            st.caption("沒採用：" + "；".join(r["丟掉"][:10]))
-                    except C.CaseError as e:
-                        st.error(str(e))
+                bar = st.progress(0.0, text="送出來源給 AI…")
+
+                def _prog(i, n, secs):
+                    bar.progress(i / n, text=f"第 {i}／{n} 份來源完成（{secs:.1f} 秒）")
+                try:
+                    AQ.take(conn, TID, ACTOR, "擷取建議值")
+                    r = AI.extract_case(conn, CFG, TID, case["id"], ACTOR, gemini_key,
+                                        secret("GEMINI_MODEL") or AI.DEFAULT_MODEL, progress=_prog)
+                    bar.empty()
+                    st.success(f"處理 {r['來源數']} 份來源，新增 {r['新增']} 個建議值。"
+                               + ("" if r["來源數"] else "（本案來源都跑過了）"))
+                    if r["來源數"]:
+                        st.caption(f"耗時 {r['耗時']} 秒（最慢一份 {r['最慢']} 秒）・模型 {r['模型']}")
+                    if r["丟掉"]:
+                        st.caption("沒採用：" + "；".join(r["丟掉"][:10]))
+                except C.CaseError as e:
+                    bar.empty()
+                    st.error(str(e))
     views = C.field_views(conn, CFG, TID, case["id"])
     for v in views:
         f = v.field
