@@ -2,7 +2,7 @@
 
 | 提醒     | 觸發條件                                   | 何時結束 |
 | 需求待確認 | 可行性評估中、必填欄位還沒確認或有衝突          | 欄位都確認 |
-| 首次聯絡 | 新案件建立滿 24 小時仍無聯絡紀錄（也沒寄過信）    | 記一筆聯絡 |
+| 首次聯絡 | 新案件建立滿 24 小時仍無聯絡紀錄、通話逐字稿、業務筆記或寄出的信 | 記一筆聯絡 |
 | 報價追蹤 | 正式報價寄出 3 天後仍未收到回覆                | 記錄「客戶已回覆」或客戶決定 |
 | 案件停滯 | 進行中案件 7 天沒有任何更新                    | 有新的紀錄或異動 |
 | 關係維護 | 重要客戶 14 天未聯絡，或成交後滿 30 天          | 記一筆聯絡 |
@@ -101,7 +101,9 @@ def follow_rules(conn, cfg, tenant_id: int, as_of: date, add, existing: list | N
                     add(c, "需求待確認", "", "待處理", "；".join(parts), "前往確認需求，缺漏的寄補件信")
             # 首次聯絡：建立滿 24 小時仍無聯絡紀錄、也沒寄過任何信
             sent_any = conn.execute("SELECT 1 FROM outbox WHERE case_id=? AND status='已寄出' UNION "
-                                    "SELECT 1 FROM followups WHERE case_id=?", (c["id"], c["id"])).fetchone()
+                                    "SELECT 1 FROM followups WHERE case_id=? UNION "
+                                    "SELECT 1 FROM sources WHERE case_id=? AND kind IN ('錄音逐字稿','業務筆記')",
+                                    (c["id"], c["id"], c["id"])).fetchone()   # 有通話逐字稿或業務筆記＝已聯絡過
             if first and not n_contacts and not sent_any:
                 due = first + timedelta(days=max(1, -(-first_h // 24)))
                 st = _due_status(due, as_of)

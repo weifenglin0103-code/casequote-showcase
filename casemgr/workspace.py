@@ -248,6 +248,9 @@ with st.container(key="bottom_nav", horizontal=True):
 
 section = next(group for group, pages in WORKSPACE.items() if page in pages)
 page_heading(page, WORKSPACE[section][page][1], section)
+if DEMO_DATE:
+    st.caption(f":orange-badge[:material/event: 展示模擬日期 {WORK_TODAY:%Y-%m-%d}]　期限與待辦以此日期計算；"
+               f"正式版會改用公司時區的今天（{WD.real_today():%Y-%m-%d}）。")
 
 
 def case_picker(key):
