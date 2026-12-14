@@ -349,6 +349,16 @@ def _system_status(conn) -> None:
             rows = run(secret)
         for r in rows:
             (st.success if r["ok"] else st.error)(f"{r['項目']}：{r['結果']}")
+    st.markdown("**帳號同步**")
+    st.caption("把本機有密碼、但 Supabase 帳號資料表還沒有的帳號寫上去（已在 Supabase 的不覆蓋）。App 啟動時也會自動做。")
+    if st.button("把帳號寫入 Supabase", key="sb_push"):
+        from . import cred_store
+        from .runtime import credential_store
+        try:
+            n = cred_store.push_missing(get_conn(), credential_store())
+            st.success(f"已寫入 {n} 個帳號。" if n else "Supabase 已有全部帳號，沒有需要寫入的。")
+        except Exception as e:  # noqa: BLE001
+            st.error(f"寫入失敗：{type(e).__name__}")
     syncer = db_syncer()
     st.markdown("**資料庫備份**")
     if syncer.store is None:

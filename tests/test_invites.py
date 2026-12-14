@@ -85,3 +85,21 @@ def test_supabase_push_and_restore_after_reset(conn):
     C.seed_tenants(fresh, CFG)
     assert S.pull(fresh, store) == 1
     assert A.authenticate(fresh, I.login_name(fresh, s["email"]), "my-new-pass-1")["name"] == "業務A"
+
+
+def test_push_missing_does_not_overwrite_remote(conn):
+    store = FakeStore()
+    a, b = staff(conn, "業務A"), staff(conn, "業務B")
+    conn.execute("UPDATE staff SET password_hash='local-a' WHERE id=?", (a["id"],))
+    conn.execute("UPDATE staff SET password_hash='local-b' WHERE id=?", (b["id"],))
+    conn.commit()
+    key_b = next(k for k in [S._key(r["code"], r["name"]) for r in conn.execute(
+        "SELECT s.name, t.code FROM staff s JOIN tenants t ON t.id=s.tenant_id WHERE s.id=?", (b["id"],))])
+    store.rows[key_b] = {"staff_key": key_b, "password_hash": "remote-b", "username": None,
+                         "account_status": "啟用", "invite_hash": None, "invite_expires_at": None}
+    pulled, pushed = S.sync_on_start(conn, store)
+    assert pulled == 1 and pushed >= 1
+    assert store.rows[key_b]["password_hash"] == "remote-b"                     # Supabase 的不覆蓋
+    assert conn.execute("SELECT password_hash FROM staff WHERE id=?", (b["id"],)).fetchone()[0] == "remote-b"
+    assert any(r["password_hash"] == "local-a" for r in store.rows.values())   # 本機才有的補上去
+    assert S.push_missing(conn, store) == 0

@@ -50,10 +50,10 @@ def from_secrets(secret: Callable[[str], Optional[str]]) -> Optional[SupabaseSto
     return SupabaseStore(url, key) if url and key else None
 
 
-def pull(conn: sqlite3.Connection, store) -> int:
+def pull(conn: sqlite3.Connection, store, rows: Optional[list] = None) -> int:
     """Supabase → SQLite：依「公司代碼.姓名」寫回人員的帳號欄位。回傳套用筆數。"""
     n = 0
-    for row in store.fetch_all():
+    for row in (store.fetch_all() if rows is None else rows):
         code, _, name = str(row.get("staff_key", "")).partition(".")
         if not name:
             continue
@@ -76,5 +76,31 @@ def push(conn: sqlite3.Connection, store, staff_id: int) -> None:
                      (staff_id,)).fetchone()
     if r is None:
         return
-    store.upsert([{"staff_key": _key(r["code"], r["name"]), "tenant_code": r["code"], "staff_name": r["name"],
-                   "email": r["email"], **{f: r[f] for f in _FIELDS}}])
+    store.upsert([_row(r)])
+
+
+def _row(r) -> dict:
+    return {"staff_key": _key(r["code"], r["name"]), "tenant_code": r["code"], "staff_name": r["name"],
+            "email": r["email"], **{f: r[f] for f in _FIELDS}}
+
+
+def push_missing(conn: sqlite3.Connection, store, remote_keys: Optional[set] = None) -> int:
+    """把本機有密碼、但 Supabase 還沒有的帳號寫上去（例如寫在 Secrets 的展示帳號）。
+    已經在 Supabase 的不覆蓋，以 Supabase 為準。回傳寫入筆數。"""
+    if store is None:
+        return 0
+    if remote_keys is None:
+        remote_keys = {r.get("staff_key") for r in store.fetch_all()}
+    rows = [_row(r) for r in conn.execute(
+        "SELECT s.*, t.code FROM staff s JOIN tenants t ON t.id=s.tenant_id WHERE s.password_hash IS NOT NULL")]
+    rows = [r for r in rows if r["staff_key"] not in remote_keys]
+    store.upsert(rows)
+    return len(rows)
+
+
+def sync_on_start(conn: sqlite3.Connection, store) -> tuple[int, int]:
+    """啟動時：先從 Supabase 還原，再把 Supabase 沒有的帳號補上去。回傳（還原筆數, 補上筆數）。"""
+    remote = store.fetch_all()
+    pulled = pull(conn, store, remote)
+    pushed = push_missing(conn, store, {r.get("staff_key") for r in remote})
+    return pulled, pushed

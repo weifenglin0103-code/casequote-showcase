@@ -77,7 +77,10 @@ def _open_conn():
     store = credential_store()
     if store is not None:
         try:
-            cred_store.pull(conn, store)        # 雲端重啟後，從 Supabase 還原帳號與邀請碼
+            # 雲端重啟後先從 Supabase 還原帳號與邀請碼，再把 Supabase 還沒有的帳號（例如 Secrets 的展示帳號）補上去
+            _, pushed = cred_store.sync_on_start(conn, store)
+            if pushed:
+                print(f"已把 {pushed} 個帳號寫入 Supabase")
         except Exception as e:  # noqa: BLE001
             print(f"無法從 Supabase 還原帳號：{type(e).__name__}")
     return conn
