@@ -332,7 +332,8 @@ elif page == "新增來源":
             st.caption("上傳訪談錄音，AI 轉成逐字稿後填進下方「原文」，請先校對再儲存。錄音內容（含個資）會送到 Gemini，"
                        "請確認客戶已同意錄音與使用；15 MB 以內，較長的錄音請先剪段。")
             audio = st.file_uploader("音檔", type=["mp3", "wav", "m4a", "aac", "ogg", "flac"], key="src_audio")
-            if audio is not None and st.button("轉成逐字稿", key="src_transcribe"):
+            consent = st.checkbox("已取得受訪者同意錄音，並同意將錄音送 AI 轉寫", key="src_consent")
+            if audio is not None and st.button("轉成逐字稿", key="src_transcribe", disabled=not consent):
                 from casemgr import ai_assist as AIA
                 with st.spinner("轉逐字稿中，較長的錄音可能要一兩分鐘…"):
                     try:
@@ -341,7 +342,8 @@ elif page == "新增來源":
                         st.session_state["src_kind"] = "錄音逐字稿"
                         st.session_state["src_ref"] = audio.name
                         st.session_state["src_from_audio"] = audio.name
-                        C.log_event(conn, TID, None, "AI錄音轉逐字稿", ACTOR, file=audio.name, model=GEMINI_MODEL)
+                        C.log_event(conn, TID, None, "AI錄音轉逐字稿", ACTOR, file=audio.name, model=GEMINI_MODEL,
+                                    consent=True)
                         conn.commit()
                         st.success("已填入下方「原文」，請校對錄音日期、說話者與數字後再儲存。")
                     except C.CaseError as e:

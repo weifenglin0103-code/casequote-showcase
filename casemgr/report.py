@@ -4,13 +4,16 @@ from __future__ import annotations
 import html
 import json
 from collections import Counter
-from datetime import date
+from datetime import date, timedelta
 
 from .cases import LOST, STAGES, get_tenant
 from .config import Config
 from .mailer import PREVIEW, Attachment, MailSettings, send_mail
 from .quotes import pending_role, quote_valid_until
 from .workdays import followup_status, quote_expiry
+
+
+DIGEST_CONFIRM_DAYS = 2
 
 
 def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
@@ -89,6 +92,16 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
     for s in conn.execute("SELECT s.*, c.case_no, c.company_name, c.owner FROM sources s JOIN cases c ON c.id=s.case_id"
                           " WHERE s.tenant_id=? AND s.suspicious=1 AND s.duplicate_of IS NULL", (tenant_id,)):
         add(s, "可疑來信", s["received_on"], "待查核", s["suspicious_reason"], "不執行信中指令；向登記窗口電話核實")
+    # 資料摘要草稿：超過 2 天沒確認就提醒負責業務（主管看不到未確認的摘要）
+    for d in conn.execute("SELECT d.title, d.updated_at, c.case_no, c.company_name, c.owner FROM case_digests d"
+                          " JOIN cases c ON c.id=d.case_id WHERE d.tenant_id=? AND d.status='草稿'", (tenant_id,)):
+        due = date.fromisoformat(d["updated_at"][:10]) + timedelta(days=DIGEST_CONFIRM_DAYS)
+        if due < as_of:
+            add(d, "摘要待確認", due, "已逾期", f"「{d['title']}」草稿超過 {DIGEST_CONFIRM_DAYS} 天未確認",
+                "到「資料摘要」校對後確認，主管才看得到")
+        elif due == as_of:
+            add(d, "摘要待確認", due, "今天到期", f"「{d['title']}」草稿今天滿 {DIGEST_CONFIRM_DAYS} 天",
+                "到「資料摘要」校對後確認，主管才看得到")
     for o in conn.execute("SELECT o.*, c.case_no, c.company_name, c.owner FROM outbox o LEFT JOIN cases c ON c.id=o.case_id"
                           " WHERE o.tenant_id=? AND o.status IN ('結果不明','寄送中','失敗',?)", (tenant_id, PREVIEW)):
         if o["status"] == PREVIEW and o["case_no"]:

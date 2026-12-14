@@ -79,3 +79,19 @@ def test_source_must_belong_to_case(ctx):
     c, tid, cid = ctx
     with pytest.raises(C.CaseError, match="不屬於本案"):
         DG.add_digest(c, tid, cid, "業務A", "t", source_id=999)
+
+
+def test_stale_draft_becomes_todo_and_reminder(ctx):
+    from datetime import date
+    from casemgr.reminders import due_items
+    from casemgr.report import todo_items
+    c, tid, cid = ctx
+    DG.add_digest(c, tid, cid, "業務A", "來信摘要", "x")
+    c.execute("UPDATE case_digests SET updated_at='2026-10-10 03:00:00'")
+    c.commit()
+    t = [x for x in todo_items(c, CFG, tid, date(2026, 10, 12)) if x["事件"] == "摘要待確認"]
+    assert t and t[0]["狀態"] == "今天到期" and t[0]["責任人"] == "業務A"
+    t = [x for x in due_items(c, CFG, tid, date(2026, 10, 14)) if x["事件"] == "摘要待確認"]
+    assert t and t[0]["狀態"] == "已逾期"
+    c.execute("UPDATE case_digests SET status='已確認'")
+    assert not [x for x in todo_items(c, CFG, tid, date(2026, 10, 14)) if x["事件"] == "摘要待確認"]
