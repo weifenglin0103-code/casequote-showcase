@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:02** — **成交機率（規則估算，與 Apps Script 版同規則）：案件頁顯示分數與加減分原因，主管工作台列出偏低的 8 件** — Claude (`54654ad`)
+  - 異動檔案：`casemgr/dashboard_pages.py`, `casemgr/deal_score.py`, `casemgr/workspace.py`, `tests/test_deal_score.py`
 - **08:56** — **自動執行（預設關閉）：打開工作區時自動寄當日到期提醒（每公司每工作日一次）、超過間隔自動收信** — Claude (`16ab9cd`)
   - 異動檔案：`README.md`, `casemgr/autorun.py`, `casemgr/workspace.py`, `tests/test_autorun.py`
 - **08:53** — **改派負責業務：主管在案件總覽改派既有案件，需在職員工與理由，記錄於異動紀錄** — Claude (`571604d`)
