@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **13:21** — **示範成交資料也改由 DEMO_TOOLS 控制，正式上線一併隱藏** — Claude (`08f2056`)
+  - 異動檔案：`casemgr/login_page.py`, `casemgr/runtime.py`
 - **13:20** — **業務在「批次匯入與歸案」只看、只歸案自己匯入的來源，只能歸入自己負責的案件，新建案件由自己負責；公司信箱與候選值檔只給主管；頁名改為「登錄單筆來源」「批次匯入與歸案」** — Claude (`b8cb528`)
   - 異動檔案：`README.md`, `casemgr/bulk_import.py`, `casemgr/cases.py`, `casemgr/dashboards.py`, `casemgr/db.py`, `casemgr/extraction.py`, `casemgr/ingest.py`, `casemgr/workspace.py`, `docs/展示腳本.md`, `docs/操作指引.md`, `tests/test_autoassign_ui.py`, `tests/test_step3.py`, `tests/test_supervision.py`
 - **11:54** — **跨公司素材批次歸檔改為展示用：Secrets 設 DEMO_TOOLS = false 即從管理後台隱藏（未設定維持顯示）** — Claude (`0ef5deb`)
