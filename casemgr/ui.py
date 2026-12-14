@@ -275,7 +275,8 @@ def run_js(script_html: str) -> None:
     """執行一小段頁面 JavaScript。新版用 st.html(unsafe_allow_javascript=True)（不建 iframe）；
     舊版 Streamlit 沒有這個參數時才退回已過時的 components.html。"""
     try:
-        st.html(script_html, unsafe_allow_javascript=True)
+        # 加一個隱藏元素：只有 <script>／<style> 的內容會被放到事件容器，腳本不會執行
+        st.html('<span hidden aria-hidden="true"></span>' + script_html, unsafe_allow_javascript=True)
     except TypeError:
         try:
             import streamlit.components.v1 as components
