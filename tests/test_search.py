@@ -53,8 +53,12 @@ def test_sales_only_find_own_cases(ctx):
 
 def test_reassign_owner_moves_visibility(ctx):
     c, tid, a, b = ctx
-    names = [r[0] for r in c.execute("SELECT name FROM staff WHERE tenant_id=? AND active=1", (tid,))]
+    names = [r[0] for r in c.execute("SELECT name FROM staff WHERE tenant_id=? AND active=1 AND role='業務'", (tid,))]
     new = next(n for n in names if n != "業務B")
+    gm = c.execute("SELECT name FROM staff WHERE tenant_id=? AND role='總經理'", (tid,)).fetchone()
+    if gm:
+        with pytest.raises(C.CaseError, match="不能派給總經理"):
+            C.reassign_owner(c, tid, a, gm[0], "主管", "x")
     with pytest.raises(C.CaseError, match="理由"):
         C.reassign_owner(c, tid, a, new, "主管", " ")
     with pytest.raises(C.CaseError, match="在職"):

@@ -424,6 +424,9 @@ def resolve_review(conn, tenant_id: int, case_id: int, actor: str, owner: str = 
     conn.commit()
 
 
+ASSIGNABLE_ROLES = ("業務", "業務主管")     # 總經理不承接個案
+
+
 def reassign_owner(conn, tenant_id: int, case_id: int, new_owner: str, actor: str, reason: str) -> str:
     """改派負責業務（業務主管、總經理）。新負責人必須是本公司在職且已開通的員工；記錄原負責人與理由。
     回傳原負責人。報價、摘要、待辦都跟著案件走，原負責人之後看不到這個案件。"""
@@ -431,9 +434,11 @@ def reassign_owner(conn, tenant_id: int, case_id: int, new_owner: str, actor: st
     new_owner = (new_owner or "").strip()
     if not reason or not reason.strip():
         raise CaseError("請填寫改派理由")
-    ok = conn.execute("SELECT 1 FROM staff WHERE tenant_id=? AND name=? AND active=1", (tenant_id, new_owner)).fetchone()
+    ok = conn.execute("SELECT role FROM staff WHERE tenant_id=? AND name=? AND active=1", (tenant_id, new_owner)).fetchone()
     if ok is None:
         raise CaseError(f"「{new_owner}」不是本公司在職員工")
+    if ok["role"] not in ASSIGNABLE_ROLES:
+        raise CaseError(f"案件只能改派給{'或'.join(ASSIGNABLE_ROLES)}，不能派給{ok['role']}")
     if new_owner == (case["owner"] or ""):
         raise CaseError("新負責人與目前相同")
     conn.execute("UPDATE cases SET owner=? WHERE id=?", (new_owner, case_id))
