@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **16:20** — **首次聯絡把通話逐字稿與業務筆記算作已聯絡；頁首標示展示模擬日期** — Claude (`44bd9cb`)
+  - 異動檔案：`casemgr/todo_rules.py`, `casemgr/workspace.py`
 - **16:17** — **業務端改善：案件頁、工作摘要與優先待辦、看板動作、快速聯絡紀錄、報價草稿／退回定位／版本比較／範本、個人業績、手機底部導覽、日期模式與提醒規則設定** — Claude (`42f5a38`)
   - 異動檔案：`casemgr/case_page.py`, `casemgr/dashboard_pages.py`, `casemgr/login_page.py`, `casemgr/quote_tools.py`, `casemgr/todo_ui.py`, `casemgr/workspace.py`, `tests/test_html_safety.py`
 - **16:12** — **業務端改善：工作日、待辦分類、跟進提醒規則、聯絡紀錄、報價輔助、個人業績（邏輯與驗收測試）** — Claude (`6ffb22e`)
