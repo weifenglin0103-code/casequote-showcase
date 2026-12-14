@@ -206,9 +206,10 @@ _STYLES = """
 
 
 # 深色模式：使用者在右上角「⋮ → Settings → Theme」切換（或跟隨系統），這裡依目前主題換一組顏色變數。
+# 一律載入：瀏覽器端偵測到深色主題時在 <html> 加上 data-cq-theme="dark"，切換主題不必重新整理。
 _DARK = """
 <style>
-:root {
+html[data-cq-theme="dark"] {
     --workspace-ink: #e6edf5;
     --workspace-muted: #9fb1c3;
     --workspace-teal: #2bb3a5;
@@ -234,9 +235,41 @@ def is_dark() -> bool:
         return False
 
 
+_THEME_WATCH = r"""
+<script>
+(function () {
+  // 依 Streamlit 主題的實際背景色判斷深淺，標在頁面 <html> 上；每秒檢查一次，切換主題立即生效。
+  var doc = window.parent.document;
+  function lum(rgb) {
+    var m = (rgb || "").match(/\d+(\.\d+)?/g);
+    if (!m) return 1;
+    return (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]) / 255;
+  }
+  function check() {
+    var app = doc.querySelector(".stApp") || doc.body;
+    var dark = lum(getComputedStyle(app).backgroundColor) < 0.5;
+    var html = doc.documentElement;
+    if ((html.getAttribute("data-cq-theme") === "dark") !== dark) {
+      html.setAttribute("data-cq-theme", dark ? "dark" : "light");
+    }
+  }
+  check();
+  // 每次重新執行都換成新的檢查（舊的 iframe 會被移除）
+  if (window.parent.__cqThemeWatch) { window.parent.clearInterval(window.parent.__cqThemeWatch); }
+  window.parent.__cqThemeWatch = window.parent.setInterval(check, 1000);
+})();
+</script>
+"""
+
+
 def apply_styles() -> None:
     """Apply the shared design to the entire Streamlit page."""
-    st.html(_STYLES + (_DARK if is_dark() else ""))
+    st.html(_STYLES + _DARK)
+    try:
+        import streamlit.components.v1 as components
+        components.html(_THEME_WATCH, height=0)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def page_heading(title: str, description: str, section: str) -> None:
