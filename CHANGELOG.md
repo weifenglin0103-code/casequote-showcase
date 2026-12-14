@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **13:47** — **多位管理者（主管理者新增／撤銷、設定碼自設密碼）、每家公司每月素材匯入額度、歷史匯入原檔封存、公司批次匯入草稿** — Claude (`3698e27`)
+  - 異動檔案：`casemgr/admins.py`, `casemgr/db.py`, `casemgr/history_archive.py`, `casemgr/ingest.py`, `casemgr/login_page.py`, `casemgr/quota.py`, `casemgr/workspace.py`, `tests/test_admin_extras.py`
 - **13:21** — **示範成交資料也改由 DEMO_TOOLS 控制，正式上線一併隱藏** — Claude (`08f2056`)
   - 異動檔案：`casemgr/login_page.py`, `casemgr/runtime.py`
 - **13:20** — **業務在「批次匯入與歸案」只看、只歸案自己匯入的來源，只能歸入自己負責的案件，新建案件由自己負責；公司信箱與候選值檔只給主管；頁名改為「登錄單筆來源」「批次匯入與歸案」** — Claude (`b8cb528`)
