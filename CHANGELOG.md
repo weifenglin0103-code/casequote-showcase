@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **15:05** — **資安：加購品項名稱與備註（來自上傳的產業設定檔）顯示前先跳脫；新增測試列管所有直接插入 HTML 的位置** — Claude (`ad337cf`)
+  - 異動檔案：`casemgr/workspace.py`, `tests/test_html_safety.py`
 - **14:59** — **管理者分頁加「同步管理者到 Supabase」按鈕（補上建表前新增的管理者）** — Claude (`89fa496`)
   - 異動檔案：`casemgr/login_page.py`
 - **14:07** — **管理者同步到 Supabase 的 casemgr_admins 資料表（新增、設定密碼、撤銷即時寫入，啟動時還原）；系統狀態檢查加入該表；建表語法 docs/supabase_admins.sql** — Claude (`ef17316`)
