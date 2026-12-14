@@ -1,6 +1,6 @@
 """邀請碼開通與信箱登入（與 Apps Script 版相同的流程）。
 
-1. 管理者（或該公司的業務主管）替名單上的在職人員產生一次性邀請碼，畫面只顯示一次，7 天內有效。
+1. 管理者替任何人、總經理替自己公司的業務主管與業務、業務主管替自己公司的業務，的在職人員產生一次性邀請碼，畫面只顯示一次，7 天內有效。
    資料庫只存邀請碼的雜湊與到期時間。
 2. 員工在登入頁按「首次登入／重設密碼」，輸入公司信箱、邀請碼與新密碼，自己設定密碼；用過即失效。
 3. 之後用公司信箱（或舊的帳號名稱）加密碼登入。
@@ -39,11 +39,16 @@ def new_code() -> str:
     return "-".join(raw[i:i + 4] for i in range(0, 12, 4))
 
 
+# 誰可以替誰發碼：只往下開通，不能替同級或上級發碼（上級由管理後台開通）
+SUBORDINATES = {"總經理": ("業務主管", "業務"), "業務主管": ("業務",)}
+
+
 def can_issue(issuer: dict, target: sqlite3.Row) -> bool:
-    """管理者可替任何人發碼；業務主管只能替自己公司的人發碼。"""
+    """管理者可替任何人發碼；總經理替自己公司的業務主管與業務發碼；業務主管只替自己公司的業務發碼。"""
     if issuer.get("admin"):
         return True
-    return issuer.get("role") == "業務主管" and issuer.get("tenant_id") == target["tenant_id"]
+    return (issuer.get("tenant_id") == target["tenant_id"]
+            and target["role"] in SUBORDINATES.get(issuer.get("role"), ()))
 
 
 def issue_invite(conn: sqlite3.Connection, staff_id: int, issuer: dict) -> tuple[str, str]:
@@ -52,7 +57,7 @@ def issue_invite(conn: sqlite3.Connection, staff_id: int, issuer: dict) -> tuple
     if row is None or not row["active"]:
         raise CaseError("此人員不在名單或已離職，不能發邀請碼")
     if not can_issue(issuer, row):
-        raise CaseError("只能替自己公司的人員產生邀請碼")
+        raise CaseError("只能替自己公司、職等在你之下的人員產生邀請碼；同級或上級請由管理者開通")
     if not row["email"]:
         raise CaseError("此人員在名單上沒有信箱，請先補上信箱")
     code = new_code()

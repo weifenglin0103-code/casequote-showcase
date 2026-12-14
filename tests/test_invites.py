@@ -103,3 +103,17 @@ def test_push_missing_does_not_overwrite_remote(conn):
     assert conn.execute("SELECT password_hash FROM staff WHERE id=?", (b["id"],)).fetchone()[0] == "remote-b"
     assert any(r["password_hash"] == "local-a" for r in store.rows.values())   # 本機才有的補上去
     assert S.push_missing(conn, store) == 0
+
+
+def test_issue_only_downward():
+    class R(dict):
+        def __getitem__(self, k):
+            return dict.__getitem__(self, k)
+    t = lambda role, tid=1: R(role=role, tenant_id=tid)
+    mgr = {"role": "業務主管", "tenant_id": 1}
+    gm = {"role": "總經理", "tenant_id": 1}
+    assert I.can_issue(mgr, t("業務"))
+    assert not I.can_issue(mgr, t("總經理")) and not I.can_issue(mgr, t("業務主管"))
+    assert I.can_issue(gm, t("業務主管")) and I.can_issue(gm, t("業務"))
+    assert not I.can_issue(gm, t("總經理")) and not I.can_issue(gm, t("業務", 2))
+    assert I.can_issue({"admin": True}, t("總經理"))

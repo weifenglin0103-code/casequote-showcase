@@ -122,8 +122,10 @@ def _workbench(conn, cfg, tid, me, today):
                                                                               min_value=0, max_value=100)})
     else:
         st.caption("目前沒有進行中的案件。")
-    if role == D.ROLE_MANAGER:
-        with st.expander("員工帳號與邀請碼"):
+    if role in (D.ROLE_MANAGER, D.ROLE_GM):
+        with st.expander("員工帳號與邀請碼" if role == D.ROLE_MANAGER else "主管與業務帳號（邀請碼）"):
+            st.caption("只能替職等在你之下的人員開通或重設密碼；" +
+                       ("業務主管與總經理的帳號由總經理或管理者開通。" if role == D.ROLE_MANAGER else "總經理帳號由管理者開通。"))
             from .invite_ui import invite_panel
             invite_panel(conn, {"role": role, "tenant_id": me["tenant_id"], "name": name}, tid, key="mgr_inv")
     with st.expander("每日到期提醒"):

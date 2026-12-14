@@ -13,10 +13,13 @@ from .runtime import save_staff
 
 def invite_panel(conn, issuer: dict, tenant_id: Optional[int] = None, key: str = "inv") -> None:
     rows = I.staff_overview(conn, tenant_id)
+    if not issuer.get("admin"):            # 只列出可以由自己開通的下屬
+        ok = {r["id"] for r in conn.execute("SELECT * FROM staff WHERE active=1") if I.can_issue(issuer, r)}
+        rows = [r for r in rows if r["id"] in ok]
     st.caption(f"邀請碼只顯示一次、{I.INVITE_DAYS} 天內有效、用過即失效。請當面或電話交給本人；"
                "員工在登入頁按「首次登入／重設密碼：使用邀請碼」，以公司信箱＋邀請碼自行設定密碼。重設密碼同樣重新發碼。")
     if not rows:
-        st.info("沒有在職人員。")
+        st.info("沒有可以由你開通的人員。" if not issuer.get("admin") else "沒有在職人員。")
         return
     st.dataframe(pd.DataFrame(rows).drop(columns=["id"]), width="stretch", hide_index=True)
     pick = st.selectbox("要產生邀請碼的人員", rows, key=f"{key}_pick",
