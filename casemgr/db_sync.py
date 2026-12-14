@@ -44,6 +44,39 @@ class StorageBackup:
         r.raise_for_status()
 
 
+    def delete(self, name: str) -> None:
+        r = self.s.delete(f"{self.base}/{BUCKET}", json={"prefixes": [name]}, timeout=30)
+        r.raise_for_status()
+
+
+class LocalStore:
+    """沒設定 Supabase 時（本機）把檔案存在資料夾，介面同 StorageBackup。"""
+
+    def __init__(self, root):
+        from pathlib import Path
+        self.root = Path(root)
+
+    def _p(self, name: str):
+        p = (self.root / name).resolve()
+        if self.root.resolve() not in p.parents:
+            raise ValueError("檔名不合法")
+        return p
+
+    def download(self, name: str) -> Optional[bytes]:
+        p = self._p(name)
+        return p.read_bytes() if p.exists() else None
+
+    def upload(self, name: str, data: bytes) -> None:
+        p = self._p(name)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+
+    def delete(self, name: str) -> None:
+        p = self._p(name)
+        if p.exists():
+            p.unlink()
+
+
 def from_secrets(secret: Callable[[str], Optional[str]]) -> Optional[StorageBackup]:
     url, key = secret("SUPABASE_URL"), secret("SUPABASE_SERVICE_ROLE_KEY")
     return StorageBackup(url, key) if url and key else None

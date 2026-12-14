@@ -61,6 +61,21 @@ CREATE TABLE IF NOT EXISTS login_sessions (
     expires_at TEXT NOT NULL,
     last_seen TEXT
 );
+CREATE TABLE IF NOT EXISTS case_attachments (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    storage_key TEXT NOT NULL,                 -- Supabase Storage（或本機資料夾）裡的檔名，只用英數字
+    source_id INTEGER REFERENCES sources(id),  -- 轉成文字來源後的來源
+    uploaded_by TEXT NOT NULL,
+    uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    deleted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_attach_case ON case_attachments(tenant_id, case_id);
 CREATE TABLE IF NOT EXISTS case_digests (
     id INTEGER PRIMARY KEY,
     tenant_id INTEGER NOT NULL REFERENCES tenants(id),

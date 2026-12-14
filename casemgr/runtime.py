@@ -112,6 +112,13 @@ def sync_db() -> None:
 
 
 @st.cache_resource
+@st.cache_resource
+def attachment_store():
+    """案件附件存放處：有 Supabase 就存 Storage，否則存本機 data/attachments/。"""
+    store = db_sync.from_secrets(secret)
+    return store if store is not None else db_sync.LocalStore(Path("data") / "attachments")
+
+
 def credential_store():
     """Supabase 憑證儲存；未設定 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY 時為 None（只用 SQLite）。"""
     return cred_store.from_secrets(secret)

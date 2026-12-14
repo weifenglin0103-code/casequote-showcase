@@ -602,6 +602,45 @@ elif page == "資料摘要":
         st.caption("你是本案負責業務：可以看原文、撰寫摘要。按「確認」後，主管與總經理才看得到摘要與節錄；確認後再修改會退回草稿。")
     else:
         st.info(f"本案負責業務是 {case['owner'] or '（未指派）'}。你只看得到確認過的摘要與節錄，原始來信、逐字稿與筆記不顯示。")
+    from casemgr import attachments as ATT
+    from casemgr.runtime import attachment_store
+    _atts = ATT.list_for(conn, TID, case["id"])
+    with st.expander(f"案件附件（{len(_atts)}）", icon=":material/attach_file:", expanded=owner and not _atts):
+        if not owner:
+            st.caption("原檔只有負責業務看得到；內容請看下方確認過的摘要。")
+        for att in _atts:
+            a1, a2 = st.columns([3, 2])
+            a1.markdown(safe_text(f"{att['name']}　{att['size'] / 1024:,.0f} KB　{att['uploaded_by']}・{att['uploaded_at'][:10]}")
+                        + ("　（已轉成來源）" if att["source_id"] else ""))
+            if owner:
+                b1, b2, b3 = a2.columns(3)
+                if b1.button("載入", key=f"att_get_{att['id']}", help="從雲端取回檔案後才能下載"):
+                    try:
+                        st.session_state[f"att_data_{att['id']}"] = ATT.download(conn, attachment_store(), TID, att["id"], ACTOR)
+                    except C.CaseError as e:
+                        st.error(str(e))
+                got = st.session_state.get(f"att_data_{att['id']}")
+                if got:
+                    b1.download_button("下載", got[2], got[0], got[1], key=f"att_dl_{att['id']}")
+                if not att["source_id"] and ATT._ext(att["name"]) in ATT.TEXT_TYPES and b2.button(
+                        "轉成來源", key=f"att_src_{att['id']}", help="取出文字存成本案來源，之後可用 AI 擷取或寫摘要"):
+                    try:
+                        ATT.to_source(conn, CFG, attachment_store(), TID, att["id"], ACTOR, today)
+                        st.rerun()
+                    except C.CaseError as e:
+                        st.error(str(e))
+                if b3.button("刪除", key=f"att_del_{att['id']}"):
+                    ATT.delete(conn, attachment_store(), TID, att["id"], ACTOR)
+                    st.rerun()
+        if owner:
+            up = st.file_uploader("上傳附件（PDF、Word、Excel、文字、EML、圖片，15 MB 以內）",
+                                  type=sorted(set(ATT.TYPES)), key=f"att_up_{case['id']}")
+            if up is not None and st.button("上傳", key=f"att_go_{case['id']}", type="primary"):
+                try:
+                    ATT.upload(conn, attachment_store(), TID, case["id"], up.name, up.getvalue(), ACTOR)
+                    st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
     for d in DG.list_digests(conn, TID, case["id"], ACTOR):
         src = f"{d['source_kind']}・{d['source_ref'] or ''}" if d.get("source_kind") else "整案摘要"
         badge = "✅ 已確認" if d["status"] == DG.CONFIRMED else "📝 草稿"
