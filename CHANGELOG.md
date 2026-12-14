@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:26** — **客戶報價單 Excel 匯出：與 PDF／DOCX 同內容，只含對外欄位，金額為數字** — Claude (`a92fec9`)
+  - 異動檔案：`README.md`, `casemgr/documents.py`, `casemgr/workspace.py`, `tests/test_step2.py`
 - **09:06** — **錄音轉逐字稿前須勾選受訪者同意；資料摘要草稿超過 2 天未確認列入待辦並寄到期提醒給負責業務** — Claude (`8e52dd9`)
   - 異動檔案：`casemgr/report.py`, `casemgr/workspace.py`, `tests/test_digests.py`
 - **09:05** — **試寄（報價、補件信、跟進信、週報改寄測試信箱，限頻）、每位員工每日寄給客戶上限、AI 每人每小時使用上限** — Claude (`2c678a5`)
