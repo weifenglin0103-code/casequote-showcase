@@ -216,6 +216,24 @@ def case_picker(key):
                         format_func=lambda r: safe_text(f"{r['case_no']}　{r['company_name']}　{r['stage']}"))
 
 
+# ---------- 自動執行（雲端沒有排程：有人打開工作區時順便做，預設關閉） ----------
+_auto_key = f"_auto_done_{TID}_{today}"
+if not st.session_state.get(_auto_key):
+    st.session_state[_auto_key] = True          # 每個登入階段只檢查一次，換頁不重跑
+    from casemgr import autorun as AUTO
+    from casemgr import mail_fetch as _MF
+    try:
+        _msg = AUTO.run_reminders(conn, CFG, MAIL, TID, CFG.common.base_date or date.today(), secret("AUTO_REMINDERS"))
+        if _msg:
+            st.toast(_msg, icon=":material/notifications:")
+        _boxes = secret("mailboxes") or {}
+        _box = _MF.Mailbox.from_secret(_boxes.get(tenant["code"]) if hasattr(_boxes, "get") else None)
+        _msg = AUTO.run_fetch(conn, CFG, TID, _box, secret("AUTO_FETCH_MINUTES"), today)
+        if _msg:
+            st.toast(_msg, icon=":material/mail:")
+    except Exception as e:  # noqa: BLE001  自動執行失敗不影響使用
+        print(f"自動執行失敗：{type(e).__name__}: {e}")
+
 # ---------- 工作台、看板、客戶主檔、行事曆與甘特圖 ----------
 if page in dashboard_pages.PAGES:
     dashboard_pages.render(page, conn, CFG, TID, me, today)
