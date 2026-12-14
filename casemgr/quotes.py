@@ -94,7 +94,8 @@ def pending_role(conn, quote) -> Optional[str]:
     return None
 
 
-def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: str = "核准", note: str = "") -> str:
+def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: str = "核准", note: str = "",
+                  items: Optional[list[str]] = None) -> str:
     """核准或退回。回傳報價的新狀態。"""
     q = get_quote(conn, tenant_id, quote_id)
     if q["status"] not in ("待送核", "待加簽"):
@@ -113,8 +114,9 @@ def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: 
     if decision == "退回" and not note.strip():
         raise CaseError("退回需填寫原因")
     try:
-        conn.execute("INSERT INTO approvals (quote_id, role, approver, decision, note) VALUES (?,?,?,?,?)",
-                     (quote_id, role, approver, decision, note or None))
+        conn.execute("INSERT INTO approvals (quote_id, role, approver, decision, note, items) VALUES (?,?,?,?,?,?)",
+                     (quote_id, role, approver, decision, note or None,
+                      json.dumps(items, ensure_ascii=False) if decision == "退回" and items else None))
     except sqlite3.IntegrityError:
         conn.rollback()
         raise CaseError("此關卡已有人簽核，請重新整理後再試") from None

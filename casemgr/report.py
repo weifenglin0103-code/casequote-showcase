@@ -22,10 +22,18 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
     ind = cfg.industries[tenant["industry"]]
     out = []
 
+    from .contacts import snoozed
+    from .todo_rules import rule_days
+    hold = snoozed(conn, tenant_id, as_of)
+
     def add(case, event, due, status, reason, next_step):
+        keys = case.keys()
+        cid = case["case_id"] if "case_id" in keys else case["id"]
+        if (cid, event) in hold:          # 稍後提醒：時間到之前不出現
+            return
         out.append({"案號": case["case_no"], "客戶": case["company_name"], "責任人": case["owner"] or "未指定",
                     "事件": event, "期限": due.isoformat() if isinstance(due, date) else (due or ""),
-                    "狀態": status, "原因": reason, "下一步": next_step})
+                    "狀態": status, "原因": reason, "下一步": next_step, "case_id": cid})
 
     # 補件追問：到期當天列今日待辦，隔日未見實質回覆列逾期
     for r in conn.execute("SELECT f.*, c.case_no, c.company_name, c.owner FROM followups f JOIN cases c ON c.id=f.case_id"
@@ -34,6 +42,9 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
         if sent > as_of:
             continue
         due, st = followup_status(sent, ind.followup_workdays, as_of, cfg.common.holidays)
+        if st == "未到期":                 # 還在等客戶回覆：另列「等待回覆」，不算進期限分類
+            add(r, "等待客戶回覆", due, "等待回覆", f"{r['sent_on']} 寄出補件信，追問期限 {due}",
+                "期限前客戶回覆就記錄回覆；到期後再追問")
         if st != "未到期":
             items = "、".join(m["label"] for m in json.loads(r["missing_fields"]))
             add(r, "補件追問", due, st, f"{r['sent_on']} 寄出補件信，尚未收到實質回覆（{items}）",
@@ -59,6 +70,10 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
         cands = []
         q = conn.execute("SELECT * FROM quotes WHERE case_id=? AND status='已寄出' ORDER BY version DESC LIMIT 1",
                          (c["id"],)).fetchone()
+        newer = q is not None and conn.execute(
+            "SELECT 1 FROM quotes WHERE case_id=? AND version>? AND status!='作廢'", (c["id"], q["version"])).fetchone()
+        if q is not None and (q["customer_decision"] or newer):
+            continue                       # 客戶已回應或已有新版：舊報價的效期提醒停止
         if q is not None:
             cands.append((quote_valid_until(cfg, tenant["industry"], q), f"報價 v{q['version']}", ""))
         h = conn.execute("SELECT * FROM history_quotes WHERE case_id=? AND sent_on IS NOT NULL AND sent_on <= ?"
@@ -71,12 +86,13 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
             continue
         expiry, label, note = max(cands, key=lambda x: x[0])
         days_left = (expiry - as_of).days
+        remind = rule_days(conn, tenant_id, "quote_expiry_days", ind.quote_remind_days)
         if days_left < 0:
-            add(c, "報價效期", expiry, "已過期", f"{label} 已過期{note}", "聯繫客戶確認意向，必要時重新報價並送核")
+            add(c, "報價效期", expiry, "已過期", f"{label} 已過期{note}", "確認客戶意願，以舊版為基礎建立新版報價")
         elif days_left == 0:
             add(c, "報價效期", expiry, "今天到期", f"{label} 今天到期{note}", "今天聯繫客戶確認是否接受報價")
-        elif days_left <= ind.quote_remind_days:
-            add(c, "報價效期", expiry, "即將到期", f"{label} 剩 {days_left} 天{note}", "提醒客戶效期並確認範圍")
+        elif days_left <= remind:
+            add(c, "報價效期", expiry, "即將到期", f"{label} 剩 {days_left} 天{note}", "確認意願、安排跟進或準備新版報價")
 
     # D07 歷史異常：保留原狀，建立修正待辦
     for h in conn.execute("SELECT h.*, c.case_no, c.company_name, c.owner FROM history_quotes h JOIN cases c ON c.id=h.case_id"
@@ -89,7 +105,7 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
             nf = date.fromisoformat(c["next_followup_on"])
             st = "已逾期" if nf < as_of else "今天到期" if nf == as_of else "已排定"
             add(c, "下次跟進", nf, st, c["next_followup_note"] or "業務自排的跟進日",
-                "跟進後到「需求確認與補件」排下一次，或清除")
+                "聯絡客戶後記錄結果，並安排下一次跟進")
         if c["needs_review"]:
             add(c, "人工核對", "", "待處理", c["review_note"] or "歸案待確認", "確認新舊案、負責業務與窗口")
         if not c["contact_email"]:
@@ -98,7 +114,7 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
                           " WHERE s.tenant_id=? AND s.suspicious=1 AND s.duplicate_of IS NULL", (tenant_id,)):
         add(s, "可疑來信", s["received_on"], "待查核", s["suspicious_reason"], "不執行信中指令；向登記窗口電話核實")
     # 資料摘要草稿：超過 2 天沒確認就提醒負責業務（主管看不到未確認的摘要）
-    for d in conn.execute("SELECT d.title, d.updated_at, c.case_no, c.company_name, c.owner FROM case_digests d"
+    for d in conn.execute("SELECT d.title, d.updated_at, d.case_id, c.case_no, c.company_name, c.owner FROM case_digests d"
                           " JOIN cases c ON c.id=d.case_id WHERE d.tenant_id=? AND d.status='草稿'", (tenant_id,)):
         due = date.fromisoformat(d["updated_at"][:10]) + timedelta(days=DIGEST_CONFIRM_DAYS)
         if due < as_of:
@@ -117,6 +133,8 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
     for q in conn.execute("SELECT q.*, c.case_no, c.company_name, c.owner FROM quotes q JOIN cases c ON c.id=q.case_id"
                           " WHERE c.tenant_id=? AND q.status IN ('待送核','待加簽')", (tenant_id,)):
         add(q, "報價核准", "", q["status"], f"報價 v{q['version']} 等待「{pending_role(conn, q)}」核准", "請核准人審閱")
+    from .todo_rules import follow_rules
+    follow_rules(conn, cfg, tenant_id, as_of, add, out)
     return out
 
 

@@ -238,6 +238,48 @@ CREATE TABLE IF NOT EXISTS admin_drafts (
     saved_by TEXT NOT NULL,
     saved_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- 聯絡紀錄（電話、LINE、郵件、面談、視訊）；token 唯一，重新整理不會重複新增
+CREATE TABLE IF NOT EXISTS contact_logs (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    channel TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    intent TEXT,
+    result TEXT NOT NULL,
+    contacted_at TEXT NOT NULL,
+    next_on TEXT,
+    actor TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 待辦的「稍後提醒」：until 之前不出現
+CREATE TABLE IF NOT EXISTS todo_snoozes (
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    event TEXT NOT NULL,
+    until TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    PRIMARY KEY (case_id, event)
+);
+-- 報價草稿（每人每案一份，自動儲存）與報價範本
+CREATE TABLE IF NOT EXISTS quote_drafts (
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    actor TEXT NOT NULL,
+    data TEXT NOT NULL,
+    saved_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (case_id, actor)
+);
+CREATE TABLE IF NOT EXISTS quote_templates (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    name TEXT NOT NULL,
+    items TEXT NOT NULL,
+    included TEXT,
+    excluded TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (tenant_id, name)
+);
 -- 畫面上可調的系統設定（寄信模式、收信信箱開關等）；tenant_id=0 為全系統。密碼類一律留在 Secrets
 CREATE TABLE IF NOT EXISTS app_settings (
     tenant_id INTEGER NOT NULL DEFAULT 0,
@@ -268,7 +310,8 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 
 # 舊資料庫補欄位（CREATE TABLE IF NOT EXISTS 不會新增欄位）
 MIGRATIONS = {
-    "quotes": {"quote_no": "TEXT", "included": "TEXT", "excluded": "TEXT", "sent_on": "TEXT"},
+    "quotes": {"quote_no": "TEXT", "included": "TEXT", "excluded": "TEXT", "sent_on": "TEXT",
+               "replied_on": "TEXT", "customer_decision": "TEXT"},   # 客戶回覆日；客戶要求改價／確認
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
               "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
@@ -276,7 +319,9 @@ MIGRATIONS = {
                 "sender": "TEXT",    # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
                 "imported_by": "TEXT"},   # 上傳或匯入的人；業務只看得到自己匯入的待歸案來源
     "candidates": {"extractor": "TEXT"},   # 'AI'＝AI 建議值；空白＝規則或人工登錄
-    "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT"},   # 業務自排的下次跟進日
+    "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT",   # 業務自排的下次跟進日
+              "important": "INTEGER NOT NULL DEFAULT 0"},                  # 重要客戶（關係維護提醒）
+    "approvals": {"items": "TEXT"},        # 退回時標出要修改的品項代碼（JSON）
 }
 
 

@@ -82,8 +82,9 @@ def stage_funnel(conn, tenant_id: int, owner: Optional[str] = None) -> list[dict
 
 
 def _todos(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[str] = None) -> list[dict]:
+    from .todos import enrich
     items = todo_items(conn, cfg, tenant_id, as_of)
-    return [t for t in items if owner is None or t["責任人"] == owner]
+    return enrich([t for t in items if owner is None or t["責任人"] == owner], as_of)
 
 
 def kpis(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[str] = None) -> dict:
@@ -96,10 +97,13 @@ def kpis(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[str] = 
     pending_q = conn.execute(
         "SELECT COUNT(*) FROM quotes q JOIN cases c ON c.id=q.case_id WHERE c.tenant_id=? AND q.status IN ('待送核','待加簽')"
         + (" AND c.owner=?" if owner is not None else ""), (tenant_id,) + ((owner,) if owner is not None else ())).fetchone()[0]
+    from .todos import summary
+    sm = summary(todos)
     return {
         "進行中案件": len(active),
-        "今日與逾期": sum(t["狀態"] in OVERDUE | DUE_TODAY for t in todos),
-        "逾期": sum(t["狀態"] in OVERDUE for t in todos),
+        "今日與逾期": sm["今日與逾期"],
+        "逾期": sm["逾期"],
+        "分類": sm,
         "報價待核准": int(pending_q),
         "報價快到期": sum(t["事件"] == "報價效期" for t in todos),
         "本月成交件數": len(won),
@@ -119,9 +123,11 @@ def owner_workload(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]
         name = c["owner"] or "未指定"
         rows.setdefault(name, {"負責人": name, "進行中": 0, "逾期": 0, "待辦": 0})["進行中"] += 1
     for t in todos:
+        if t["分類"] == "等待回覆":
+            continue
         row = rows.setdefault(t["責任人"], {"負責人": t["責任人"], "進行中": 0, "逾期": 0, "待辦": 0})
         row["待辦"] += 1
-        row["逾期"] += t["狀態"] in OVERDUE
+        row["逾期"] += t["分類"] == "逾期"
     return sorted(rows.values(), key=lambda r: (-r["逾期"], -r["進行中"], r["負責人"]))
 
 
@@ -199,18 +205,23 @@ def sales_ranking(conn, tenant_id: int) -> list[dict]:
 
 def board(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[str] = None) -> dict[str, list[dict]]:
     """看板：依階段分欄，每張卡片附負責人、最近期限與是否逾期。"""
+    from .todos import by_case as group
     todos = _todos(conn, cfg, tenant_id, as_of, owner)
-    by_case = defaultdict(list)
+    groups = {g["case_id"]: g for g in group(todos)}
+    waiting = defaultdict(list)
     for t in todos:
-        by_case[t["案號"]].append(t)
+        if t["分類"] == "等待回覆":
+            waiting[t["case_id"]].append(t)
     cols = {s: [] for s in STAGES + [LOST]}
     for c in _cases(conn, tenant_id, owner):
-        items = by_case.get(c["case_no"], [])
+        g = groups.get(c["id"])
+        items = g["items"] if g else []
         dues = sorted(t["期限"] for t in items if t["期限"])
         cols.setdefault(c["stage"], []).append({
             "案號": c["case_no"], "客戶": c["company_name"], "負責人": c["owner"] or "未指定",
-            "最近期限": dues[0] if dues else "", "逾期": any(t["狀態"] in OVERDUE for t in items),
-            "待辦": len(items), "id": c["id"]})
+            "最近期限": dues[0] if dues else "", "逾期": any(t["分類"] == "逾期" for t in items),
+            "待辦": len(items), "id": c["id"], "items": items, "primary": g["primary"] if g else None,
+            "等待回覆": waiting.get(c["id"], []), "下次跟進": c["next_followup_on"] or ""})
     for cards in cols.values():
         cards.sort(key=lambda x: (not x["逾期"], x["最近期限"] or "9999", x["案號"]))
     return cols
@@ -305,11 +316,14 @@ def notifications(conn, cfg: Config, tenant_id: int, me: dict, as_of: date) -> l
 
     role, name = me["role"], me["name"]
     mine = role not in (ROLE_MANAGER, ROLE_GM)
-    todos = [t for t in todo_items(conn, cfg, tenant_id, as_of) if not mine or t["責任人"] == name]
+    from .todos import enrich
+    todos = enrich([t for t in todo_items(conn, cfg, tenant_id, as_of) if not mine or t["責任人"] == name], as_of)
     out = [
         {"label": "待我簽核的報價", "count": len(pending_for(conn, tenant_id, name)), "page": "核准與寄送", "level": "error"},
-        {"label": "逾期", "count": sum(t["狀態"] in OVERDUE for t in todos), "page": "待辦與期限", "level": "error"},
-        {"label": "今天到期", "count": sum(t["狀態"] in DUE_TODAY for t in todos), "page": "待辦與期限", "level": "warning"},
+        {"label": "逾期", "count": sum(t["分類"] == "逾期" for t in todos), "page": "待辦與期限", "level": "error",
+         "filter": "逾期"},
+        {"label": "今天到期", "count": sum(t["分類"] == "今日" for t in todos), "page": "待辦與期限", "level": "warning",
+         "filter": "今日"},
         {"label": "可疑來信待查核", "count": sum(t["事件"] == "可疑來信" for t in todos), "page": "需求確認與補件",
          "level": "warning"},
     ]

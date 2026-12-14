@@ -17,6 +17,9 @@ def setup(stage="提案"):
     cid = C.find_or_create_case(c, tid, "甲公司", "a@jia.example", date(2026, 10, 10), "x").case_id
     c.execute("UPDATE cases SET stage=?, owner='業務A' WHERE id=?", (stage, cid))
     c.commit()
+    from datetime import datetime
+    from casemgr.contacts import log_contact      # 已有首次聯絡，不觸發「首次聯絡」逾期
+    log_contact(c, tid, cid, "業務A", "電話", "初次聯繫", "已聯絡上", contacted_at=datetime(2026, 10, 10, 9))
     return c, tid, cid
 
 
