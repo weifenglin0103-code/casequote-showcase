@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **10:34** — **改派只能派給業務或業務主管，總經理不承接個案（畫面與後端都擋）** — Claude (`2e07929`)
+  - 異動檔案：`casemgr/cases.py`, `casemgr/workspace.py`, `tests/test_search.py`
 - **10:31** — **修正案件總覽「改派負責業務」TypeError：選單選項改用 dict（sqlite3.Row 無法被 Streamlit 深拷貝）** — Claude (`8e8275b`)
   - 異動檔案：`casemgr/workspace.py`
 - **10:29** — **邀請碼只能往下開通：業務主管只替業務、總經理替業務主管與業務，同級或上級由管理者開通；總經理工作台加入發碼面板** — Claude (`7d9c076`)
