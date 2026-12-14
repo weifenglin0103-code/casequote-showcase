@@ -76,8 +76,8 @@ _STYLES = """
 }
 
 [data-testid="stHeader"] {
-    background: rgba(244, 247, 251, .94);
-    border-bottom: 1px solid rgba(215, 225, 235, .65);
+    background: var(--workspace-header, rgba(244, 247, 251, .94));
+    border-bottom: 1px solid var(--workspace-line);
 }
 
 [data-testid="stForm"],
@@ -223,6 +223,7 @@ html[data-cq-theme="dark"] {
     --workspace-nav-border: #1f6b63;
     --workspace-nav-ink: #8fe3d6;
     --workspace-nav-hover: #165049;
+    --workspace-header: rgba(15, 23, 34, .94);
 }
 </style>
 """
