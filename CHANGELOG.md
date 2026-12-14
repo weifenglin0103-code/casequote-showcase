@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:49** — **改用 st.html(unsafe_allow_javascript=True) 取代已過時的 components.html（深色模式偵測、保持登入 cookie）** — Claude (`acacdc2`)
+  - 異動檔案：`casemgr/login_page.py`, `casemgr/ui.py`
 - **09:48** — **帳號同步：啟動時把本機有密碼、Supabase 還沒有的帳號（例如 Secrets 的展示帳號）寫入 casemgr_credentials，不覆蓋 Supabase 既有資料；系統狀態頁可手動寫入** — Claude (`ded143e`)
   - 異動檔案：`casemgr/cred_store.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `tests/test_invites.py`
 - **09:41** — **管理後台「系統狀態」：檢查 Supabase 設定、金鑰種類、Storage 與帳號資料表讀寫（不顯示金鑰），顯示上次備份結果並可立即備份；金鑰錯誤不再被當成「還沒有備份」** — Claude (`a76a04c`)
