@@ -1,6 +1,8 @@
 """登入、註冊與帳號開通畫面（Streamlit）。帳號規則在 casemgr/auth.py。"""
 from __future__ import annotations
 
+import re
+
 from typing import Optional
 
 import streamlit as st
@@ -104,10 +106,13 @@ def read_cookie() -> Optional[str]:
 
 
 def set_cookie(token: str, max_age: int) -> None:
-    """用一個看不見的元件在瀏覽器寫入（或清掉）保持登入的 cookie。"""
-    import streamlit.components.v1 as components
-    components.html(f"<script>parent.document.cookie = '{R.COOKIE}={token}; path=/; max-age={max_age}; "
-                    "samesite=strict; secure';</script>", height=0)
+    """在瀏覽器寫入（或清掉）保持登入的 cookie。token 只含英數與 -_，可安全放進 JS 字串。"""
+    from .ui import run_js
+    if token and not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", token):
+        return
+    run_js("<script>(function(){var w=(window.frameElement&&window.parent)?window.parent:window;"
+           f"w.document.cookie='{R.COOKIE}={token}; path=/; max-age={int(max_age)}; samesite=strict; secure';"
+           "})();</script>")
 
 
 def _remember(conn, user: dict, keep: bool) -> None:

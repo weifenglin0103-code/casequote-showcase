@@ -240,7 +240,9 @@ _THEME_WATCH = r"""
 <script>
 (function () {
   // 依 Streamlit 主題的實際背景色判斷深淺，標在頁面 <html> 上；每秒檢查一次，切換主題立即生效。
-  var doc = window.parent.document;
+  // st.html 直接在 App 頁面執行（不在 iframe 裡）；舊版 Streamlit 退回 iframe 時用 parent
+  var win = (window.frameElement && window.parent) ? window.parent : window;
+  var doc = win.document;
   function lum(rgb) {
     var m = (rgb || "").match(/\d+(\.\d+)?/g);
     if (!m) return 1;
@@ -256,8 +258,8 @@ _THEME_WATCH = r"""
   }
   check();
   // 每次重新執行都換成新的檢查（舊的 iframe 會被移除）
-  if (window.parent.__cqThemeWatch) { window.parent.clearInterval(window.parent.__cqThemeWatch); }
-  window.parent.__cqThemeWatch = window.parent.setInterval(check, 1000);
+  if (win.__cqThemeWatch) { win.clearInterval(win.__cqThemeWatch); }
+  win.__cqThemeWatch = win.setInterval(check, 1000);
 })();
 </script>
 """
@@ -266,11 +268,20 @@ _THEME_WATCH = r"""
 def apply_styles() -> None:
     """Apply the shared design to the entire Streamlit page."""
     st.html(_STYLES + _DARK)
+    run_js(_THEME_WATCH)
+
+
+def run_js(script_html: str) -> None:
+    """執行一小段頁面 JavaScript。新版用 st.html(unsafe_allow_javascript=True)（不建 iframe）；
+    舊版 Streamlit 沒有這個參數時才退回已過時的 components.html。"""
     try:
-        import streamlit.components.v1 as components
-        components.html(_THEME_WATCH, height=0)
-    except Exception:  # noqa: BLE001
-        pass
+        st.html(script_html, unsafe_allow_javascript=True)
+    except TypeError:
+        try:
+            import streamlit.components.v1 as components
+            components.html(script_html, height=0)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def page_heading(title: str, description: str, section: str) -> None:
