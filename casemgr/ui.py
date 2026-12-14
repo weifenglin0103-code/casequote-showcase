@@ -272,17 +272,19 @@ def apply_styles() -> None:
 
 
 def run_js(script_html: str) -> None:
-    """執行一小段頁面 JavaScript。新版用 st.html(unsafe_allow_javascript=True)（不建 iframe）；
-    舊版 Streamlit 沒有這個參數時才退回已過時的 components.html。"""
-    try:
-        # 加一個隱藏元素：只有 <script>／<style> 的內容會被放到事件容器，腳本不會執行
-        st.html('<span hidden aria-hidden="true"></span>' + script_html, unsafe_allow_javascript=True)
-    except TypeError:
+    """在一個看不見的 iframe 裡執行一小段 JavaScript（腳本透過 window.parent 操作 App 頁面）。
+    新版用 st.iframe（官方建議取代 components.html）；舊版沒有 st.iframe 時才用 components.html。"""
+    if hasattr(st, "iframe"):
         try:
-            import streamlit.components.v1 as components
-            components.html(script_html, height=0)
+            st.iframe(script_html, height=1)
+            return
         except Exception:  # noqa: BLE001
             pass
+    try:
+        import streamlit.components.v1 as components
+        components.html(script_html, height=0)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def page_heading(title: str, description: str, section: str) -> None:
