@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **10:22** — **需求確認與補件改由負責業務處理：非負責人（主管）唯讀；主管工作台新增「待業務確認」清單（各業務待確認欄位、必填缺漏、最久擱置天數）** — Claude (`89f9b8e`)
+  - 異動檔案：`casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/workspace.py`, `tests/test_bulk_import.py`
 - **10:05** — **管理後台「素材批次歸檔（跨公司）」：依員工信箱、筆記作者、錄音者判斷公司，走既有匯入規則，依候選值檔建案並指定負責業務，原檔依公司／案件存為附件** — Claude (`161fe7d`)
   - 異動檔案：`casemgr/bulk_import.py`, `casemgr/login_page.py`, `tests/test_bulk_import.py`
 - **09:52** — **改用 st.iframe 執行頁面腳本（st.html 會濾掉腳本），修正深色模式與保持登入** — Claude (`ce882ee`)
