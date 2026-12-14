@@ -46,6 +46,18 @@ def secret(key):
         return None
 
 
+def demo_flag(value) -> bool:
+    """DEMO_TOOLS：未設定視為開（課堂展示）；"0"、"false"、"off"、"no" 關閉。正式上線請設為 false。"""
+    if value is None or str(value).strip() == "":
+        return True
+    return str(value).strip().lower() not in ("0", "false", "off", "no")
+
+
+def demo_tools_enabled() -> bool:
+    """展示用工具（跨公司素材批次歸檔）是否顯示。"""
+    return demo_flag(secret("DEMO_TOOLS"))
+
+
 def registration_open() -> bool:
     """公開註冊是否開放：環境變數或 Secrets 的 CASEMGR_REGISTRATION 為 "open" 才開放，未設定一律關閉。"""
     return registration_enabled(secret("CASEMGR_REGISTRATION"))

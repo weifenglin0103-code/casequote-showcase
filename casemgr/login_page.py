@@ -331,7 +331,7 @@ def _bulk_panel(conn, cfg) -> None:
     from . import bulk_import as B
     from .runtime import attachment_store
     with st.expander("素材批次歸檔（跨公司）", icon=":material/folder_managed:"):
-        st.caption("一次上傳多家公司的 .eml／.txt，系統依收寄件人信箱、筆記檔名、錄音者判斷公司，走既有的匯入規則；"
+        st.caption("【展示用，正式上線請在 Secrets 設 DEMO_TOOLS = false 隱藏】一次上傳多家公司的 .eml／.txt，系統依收寄件人信箱、筆記檔名、錄音者判斷公司，走既有的匯入規則；"
                    "再依候選值檔建立或歸入案件、指定負責業務，原始檔另存為案件附件（依公司、案件分開存放）。")
         files = st.file_uploader("素材檔（可多選）", type=["eml", "txt", "md"], accept_multiple_files=True, key="bulk_files")
         use_default = st.checkbox("使用內建的 10/14 候選值檔（replay/新案候選_1014.json）", value=True, key="bulk_default")
@@ -519,7 +519,9 @@ def _company_admin(conn) -> None:
                                 "案件數": counts.get(t["code"], 0)} for t in cfg.tenants]),
                  hide_index=True, width="stretch")
     _demo_panel(conn, cfg)
-    _bulk_panel(conn, cfg)
+    from .runtime import demo_tools_enabled
+    if demo_tools_enabled():          # 展示用：正式上線在 Secrets 設 DEMO_TOOLS = false 即隱藏
+        _bulk_panel(conn, cfg)
     if not industries:
         st.warning("還沒有任何產業設定檔，請先到員工工作區「設定管理」上傳產業設定檔。")
         return

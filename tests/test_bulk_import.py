@@ -64,3 +64,9 @@ def test_pending_confirmations_lists_unconfirmed_by_owner(tmp_path):
     assert row["負責業務"] == "楊子毅" and row["案件數"] == 1 and row["待確認欄位"] > 0
     assert row["最久擱置（天）"] == 6 and "MQ-2610" in row["案件"]
     assert D.pending_confirmations(c, CFG, mq, date(2026, 10, 1))[0]["最久擱置（天）"] == 0   # 基準日早於匯入日不算負數
+
+
+def test_demo_flag():
+    from casemgr.runtime import demo_flag
+    assert demo_flag(None) and demo_flag("") and demo_flag("true") and demo_flag(True)
+    assert not any(demo_flag(v) for v in ("false", "0", "off", "No", False))
