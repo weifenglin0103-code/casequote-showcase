@@ -347,6 +347,19 @@ def _admins_panel(conn) -> None:
         st.dataframe(pd.DataFrame(rows).drop(columns=["id"]), hide_index=True, width="stretch")
     else:
         st.caption("目前只有主管理者。")
+    if st.button("同步管理者到 Supabase", key="admin_sync",
+                 help="把只在本機的管理者寫進 casemgr_admins（已在 Supabase 的以 Supabase 為準）。App 重新啟動時也會自動做。"):
+        from . import admin_store
+        from .runtime import secret
+        store = admin_store.from_secrets(secret)
+        if store is None:
+            st.warning("沒有讀到 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY，無法同步。")
+        else:
+            try:
+                pulled, pushed = admin_store.sync_on_start(conn, store)
+                st.success(f"已同步：寫入 Supabase {pushed} 位、從 Supabase 還原 {pulled} 位。")
+            except Exception as e:  # noqa: BLE001
+                st.error(f"同步失敗：{type(e).__name__}（請確認已建立 casemgr_admins 資料表）")
     if not me.get("primary"):
         st.info("你是一般管理者，可以使用其他分頁；新增或撤銷管理者只有主管理者能做。")
         return
