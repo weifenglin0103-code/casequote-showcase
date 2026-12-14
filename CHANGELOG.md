@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **09:33** — **深色模式：設定淺色／深色兩組主題（右上角 Settings 切換或跟隨系統），自訂樣式依主題換色** — Claude (`f098269`)
+  - 異動檔案：`.streamlit/config.toml`, `casemgr/dashboard_pages.py`, `casemgr/login_page.py`, `casemgr/ui.py`
 - **09:30** — **案件附件：負責業務上傳／下載／刪除，存 Supabase Storage（本機存資料夾），可轉成文字來源；主管只看清單** — Claude (`2d7f451`)
   - 異動檔案：`README.md`, `casemgr/attachments.py`, `casemgr/db.py`, `casemgr/db_sync.py`, `casemgr/runtime.py`, `casemgr/workspace.py`, `tests/test_attachments.py`
 - **09:26** — **客戶報價單 Excel 匯出：與 PDF／DOCX 同內容，只含對外欄位，金額為數字** — Claude (`a92fec9`)
