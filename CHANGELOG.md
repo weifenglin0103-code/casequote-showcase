@@ -5,6 +5,8 @@
 
 ## 2026-12-14
 
+- **13:53** — **修正公司管理頁「每月素材匯入額度」TypeError：公司選單改用 dict** — Claude (`8c9bdac`)
+  - 異動檔案：`casemgr/login_page.py`
 - **13:47** — **多位管理者（主管理者新增／撤銷、設定碼自設密碼）、每家公司每月素材匯入額度、歷史匯入原檔封存、公司批次匯入草稿** — Claude (`3698e27`)
   - 異動檔案：`casemgr/admins.py`, `casemgr/db.py`, `casemgr/history_archive.py`, `casemgr/ingest.py`, `casemgr/login_page.py`, `casemgr/quota.py`, `casemgr/workspace.py`, `tests/test_admin_extras.py`
 - **13:21** — **示範成交資料也改由 DEMO_TOOLS 控制，正式上線一併隱藏** — Claude (`08f2056`)
