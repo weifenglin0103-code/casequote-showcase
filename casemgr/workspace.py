@@ -300,7 +300,8 @@ with st.sidebar:
     from casemgr import datascope as _DS
     _dc = _DS.counts(conn, TID)
     _ntest = _dc["測試案件"]
-    _np = len(_DS.requests(conn, TID, "待確認")) if me["role"] in ("業務主管", "總經理") else 0
+    _np = (len(_DS.requests(conn, TID, "待確認")) if me["role"] in ("業務主管", "總經理") and hasattr(_DS, "requests")
+           else 0)
     if (_dc["疑似未分類"] or _np) and me["role"] in ("業務主管", "總經理"):
         st.warning(f"疑似測試、尚未分類 {_dc['疑似未分類']} 件（仍計入正式統計）"
                    + (f"；待確認分類申請 {_np} 件" if _np else "") + "，可在「管理中心 → 測試資料」確認",
