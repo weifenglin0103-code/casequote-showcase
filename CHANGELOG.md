@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **11:44** — **前台第四輪試用改善（第三批，業務端）：必填未確認篩選不再退回列出已確認欄位，分開顯示必填已填寫／已確認；案件流程狀態統一（表頭、案件總覽共用下一步與主按鈕，緊急待辦另列）；True／False 與數值單位轉中文；最後聯絡取實際互動並附來源、記錄人與補登標示，拒絕未來時間；待辦期限附日期與剩餘天數；寄送前逐項檢查與寄信模式說明；預算期間（每月／每年）換算合約總額；低毛利需填送審原因；版本差異摘要** — Claude (`1d3fe48`)
+  - 異動檔案：`casemgr/case_page.py`, `casemgr/cases.py`, `casemgr/contacts.py`, `casemgr/db.py`, `casemgr/display.py`, `casemgr/flow.py`, `casemgr/management.py`, `casemgr/pricing.py`, `casemgr/quote_tools.py`, `casemgr/quotes.py`, `casemgr/team.py`, `casemgr/todo_ui.py`, `casemgr/todos.py`, `casemgr/workspace.py`, `tests/test_round4.py`, `tests/test_round4_sales.py`
 - **11:35** — **後台第二輪試用改善（第二批）：修正公司總覽已開通／待開通一律為 0（帳號狀態值寫錯）並加合計列；帳號統計核對列出差額來源（已離職仍啟用、未關聯公司、跨公司信箱）；服務與收信分為正常／設定不完整／異常／未檢查；後台首頁「需要處理」清單；上線健檢逐項列結果，未執行標為未檢查；前後台固定顯示環境與實際寄信模式，切換寄信模式前說明影響** — Claude (`2991c2b`)
   - 異動檔案：`casemgr/admin_ops.py`, `casemgr/app_settings.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `casemgr/workspace.py`, `tests/test_round4_admin.py`
 - **11:28** — **前台第四輪試用改善（第一批）：測試／示範案件預設排除於業績與預估成交、可切換納入並標示；案件頁標記測試案件；有效報價與預估成交口徑對照與金額依據；未提供預算不記為 0；預算與報價差額倍數提示；審核摘要列毛利與標準差距、預算對照；舊版報價不再列待核准；報價狀態異動紀錄** — Claude (`6c90c32`)
