@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **09:44** — **週報比較期間標示修正** — Claude (`2470f39`)
+  - 異動檔案：`casemgr/weekly.py`, `tests/test_round2.py`
 - **09:42** — **三角色第二輪：語意去重與一致的必填清單、批次確認與復原、待辦排序與前置條件、停滯分級、決策分級與直接定位、求助主管、批次設期限、報價錯誤引導、預估涵蓋與毛利狀態、部分入帳與帳齡、實際毛利結算、週報同星期比較與批註與版本比較、精簡導覽、健康度、90 天預測、客戶獲利** — Claude (`89dc10a`)
   - 異動檔案：`casemgr/assignments.py`, `casemgr/attachments.py`, `casemgr/autorun.py`, `casemgr/case_page.py`, `casemgr/cases.py`, `casemgr/dashboard_pages.py`, `casemgr/db.py`, `casemgr/deal_score.py`, `casemgr/ingest.py`, `casemgr/insights.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/report.py`, `casemgr/team.py`, `casemgr/todo_rules.py`, `casemgr/todo_ui.py`, `casemgr/todos.py`, `casemgr/weekly.py`, `casemgr/workspace.py`, `tests/test_round2.py`, `tests/test_sales_feedback.py`
 - **09:15** — **決策清單加入逾期查核與核對、負責主管顯示姓名** — Claude (`95135d7`)
