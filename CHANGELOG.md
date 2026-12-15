@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **10:24** — **前台第三輪與後台第一輪試用改善：角色主按鈕、待辦分列、未提供預算報價、複合風險與升級門檻、授權介入、合約對帳、員工永久ID改名、停用影響預覽、匯入逐列檢查、後台總覽／維運／稽核／權限分級** — Claude (`f2f5fd2`)
+  - 異動檔案：`casemgr/admin_ops.py`, `casemgr/admins.py`, `casemgr/assignments.py`, `casemgr/case_page.py`, `casemgr/contacts.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/team.py`, `casemgr/todo_ui.py`, `casemgr/todos.py`, `casemgr/workspace.py`, `scripts/sync_weekly_report.py`, `tests/test_round3.py`
 - **09:44** — **週報比較期間標示修正** — Claude (`2470f39`)
   - 異動檔案：`casemgr/weekly.py`, `tests/test_round2.py`
 - **09:42** — **三角色第二輪：語意去重與一致的必填清單、批次確認與復原、待辦排序與前置條件、停滯分級、決策分級與直接定位、求助主管、批次設期限、報價錯誤引導、預估涵蓋與毛利狀態、部分入帳與帳齡、實際毛利結算、週報同星期比較與批註與版本比較、精簡導覽、健康度、90 天預測、客戶獲利** — Claude (`89dc10a`)
