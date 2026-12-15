@@ -107,8 +107,16 @@ def due_text(t: dict) -> str:
 
 
 # ---------- 優先待辦（同案合併） ----------
+def owner_label(conn, case_id: int) -> str:
+    """負責人顯示：暫定負責人加註「（暫定）」，確認後顯示正式負責人。"""
+    c = conn.execute("SELECT owner, needs_review FROM cases WHERE id=?", (case_id,)).fetchone()
+    if c is None or not c["owner"]:
+        return "未分派"
+    return f"{c['owner']}（暫定）" if c["needs_review"] else c["owner"]
+
+
 def priority_list(conn, tid: int, actor: str, groups: list[dict], today: date, key: str, page: str,
-                  flt: str | None = None, limit: int | None = None, can_act: bool = True):
+                  flt: str | None = None, limit: int | None = None, can_act: bool = True, show_primary: bool = True):
     shown = groups[:limit] if limit else groups
     if not shown:
         st.success("沒有需要處理的待辦。")
@@ -117,9 +125,15 @@ def priority_list(conn, tid: int, actor: str, groups: list[dict], today: date, k
         p = g["primary"]
         with st.container(border=True, key=f"todo_{g['case_id']}" if key == "main" else None):
             top, btn = st.columns([5, 2], vertical_alignment="center")
-            top.markdown(f"**{safe_text(g['客戶'])}**　:gray[{safe_text(g['案號'])}・{safe_text(g['責任人'])}]")
-            btn.button(p["處理"], key=f"{key}_go_{g['case_id']}", type="primary", width="stretch",
-                       icon=":material/arrow_forward:", on_click=open_todo, args=(p, page, flt))
+            top.markdown(f"**{safe_text(g['客戶'])}**　:gray[{safe_text(g['案號'])}・負責 {safe_text(owner_label(conn, g['case_id']))}]")
+            if show_primary:
+                btn.button(p["處理"], key=f"{key}_go_{g['case_id']}", type="primary", width="stretch",
+                           icon=":material/arrow_forward:", on_click=open_todo, args=(p, page, flt))
+            if g.get("前置條件"):
+                st.caption(f":material/link: {safe_text(g['前置條件'])}")
+            rv = conn.execute("SELECT needs_review FROM cases WHERE id=?", (g["case_id"],)).fetchone()
+            if rv and rv["needs_review"] and p["事件"] != "人工核對":
+                st.caption(":material/info: 正式負責人由主管核對中；不影響聯絡客戶，跟進照常進行。")
             for t in g["items"]:
                 b = t["分類"]
                 st.markdown(f":{TONE[b]}-badge[{BUCKET_LABEL[b]}] **{t['事件']}**　{safe_text(t['原因'])}  \n"

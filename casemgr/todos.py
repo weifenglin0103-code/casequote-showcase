@@ -19,6 +19,7 @@ ACTIONS = {
     "下次跟進": ("案件頁", "跟進並記錄", "溝通"),
     "報價追蹤": ("案件頁", "追蹤報價", "溝通"),
     "案件停滯": ("案件頁", "補記進度", "溝通"),
+    "進度落後": ("案件頁", "補記進度", "溝通"),
     "關係維護": ("案件頁", "安排關懷", "溝通"),
     "電話待辦": ("案件頁", "撥號並記錄", "溝通"),
     "報價效期": ("報價試算", "建立新版報價", "報價"),
@@ -28,15 +29,20 @@ ACTIONS = {
     "摘要待確認": ("資料摘要", "確認摘要", "總覽"),
     "歷史異常": ("歷史匯入", "處理歷史異常", "報價"),
     "交辦": ("案件頁", "回報交辦", "總覽"),
+    "求助": ("案件頁", "回覆業務求助", "總覽"),
     "風險": ("案件頁", "處理風險並回報", "總覽"),
     "交辦待複核": ("案件頁", "複核回報", "總覽"),
     "風險待複核": ("案件頁", "複核回報", "總覽"),
 }
 # 同一個期限分類裡，先做的事排前面（需求沒確認前，報價做了也白做）
 RANK = {"需求待確認": 1, "更新需求單": 1, "人工核對": 1, "可疑來信": 1, "首次聯絡": 2, "補件追問": 2,
-        "電話待辦": 2, "下次跟進": 3, "報價追蹤": 3, "案件停滯": 3, "報價核准": 4, "報價效期": 5,
+        "電話待辦": 2, "下次跟進": 3, "報價追蹤": 3, "案件停滯": 3, "進度落後": 3, "報價核准": 4, "報價效期": 5,
         "摘要待確認": 6, "關係維護": 6, "歷史異常": 7,
-        "交辦": 2, "風險": 2, "交辦待複核": 2, "風險待複核": 2}
+        "交辦": 2, "風險": 2, "求助": 2, "交辦待複核": 2, "風險待複核": 2}
+
+
+PREREQ = ("需求待確認", "更新需求單")
+QUOTE_EVENTS = ("報價效期", "報價追蹤", "報價核准")
 
 
 def action_for(event: str) -> tuple[str, str, str]:
@@ -94,9 +100,16 @@ def by_case(todos: list[dict]) -> list[dict]:
     out = []
     order = {b: i for i, b in enumerate(BUCKETS)}
     for g in groups.values():
-        # 案件內：前置工作先做（需求沒確認，報價做了也白做），同等級再看期限
-        g["items"].sort(key=lambda t: (RANK.get(t["事件"], 9) > 1, order[t["分類"]], RANK.get(t["事件"], 9),
-                                       -t["逾期天數"]))
+        # 案件內：有期限的近期事項先做（今天要回電的不要被無期限的整理工作擋住）；
+        # 報價相關事項若需求還沒確認，需求確認是前置條件，排在報價前面並註明原因
+        g["items"].sort(key=lambda t: (order[t["分類"]], RANK.get(t["事件"], 9), -t["逾期天數"]))
+        needs = [t for t in g["items"] if t["事件"] in PREREQ]
+        g["前置條件"] = ""
+        if needs and g["items"][0]["事件"] in QUOTE_EVENTS:
+            first = g["items"][0]
+            g["items"].remove(needs[0])
+            g["items"].insert(0, needs[0])
+            g["前置條件"] = f"「{first['事件']}」要先完成「{needs[0]['事件']}」：需求沒確認，報價改了也要重做"
         g["primary"] = g["items"][0]
         g["urgent"] = min(g["items"], key=lambda t: (order[t["分類"]], -t["逾期天數"]))
         out.append(g)
@@ -104,3 +117,25 @@ def by_case(todos: list[dict]) -> list[dict]:
     out.sort(key=lambda g: (order[g["urgent"]["分類"]], -g["urgent"]["逾期天數"], g["urgent"]["期限"] or "9999",
                             RANK.get(g["primary"]["事件"], 9)))
     return out
+
+
+def set_due(conn, tenant_id: int, items: list[tuple[int, str]], actor: str, role: str, due=None,
+            no_due_reason: str = "") -> int:
+    """主管批次替無期限待辦設處理期限；或記錄刻意不設期限的原因（之後批次設定會排除）。"""
+    from .cases import CaseError, get_case
+    if role not in ("業務主管", "總經理"):
+        raise CaseError("只有業務主管或總經理可以設定處理期限")
+    if due is None and not (no_due_reason or "").strip():
+        raise CaseError("請選擇期限，或填寫不設期限的原因")
+    for cid, event in items:
+        get_case(conn, tenant_id, cid)
+        conn.execute("INSERT INTO todo_due (case_id, event, due, no_due_reason, set_by) VALUES (?,?,?,?,?)"
+                     " ON CONFLICT(case_id, event) DO UPDATE SET due=excluded.due, no_due_reason=excluded.no_due_reason,"
+                     " set_by=excluded.set_by",
+                     (cid, event, due.isoformat() if due else None, None if due else no_due_reason.strip(), actor))
+    conn.commit()
+    return len(items)
+
+
+def intentionally_open(t: dict) -> bool:
+    return "刻意不設期限" in t["原因"]

@@ -164,7 +164,24 @@ def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None
         zero_note = "沒有任何案件資料（資料缺漏，不是零成交）"
     else:
         zero_note = f"期間內沒有案件推進到簽約（共 {total_cases} 件案件資料，屬於零成交，不是資料缺漏）"
+    n_est, n_all = len(exp["明細"]), len(exp["明細"]) + len(exp["無法估算"])
+    if not won:
+        margin_state = "暫無可計算案件（本期沒有成交）"
+    elif not profit:
+        margin_state = "成本缺漏，無法計算"
+    elif ex and gp == 0:
+        margin_state = "0%（毛利為零）"
+    else:
+        margin_state = ""
+    _, mend = month_range(as_of)
+    hol = cfg.common.holidays
+    wd_total = sum(1 for i in range((mend - start).days + 1) if is_workday(start + timedelta(days=i), hol))
+    wd_done = sum(1 for i in range((as_of - start).days + 1) if is_workday(start + timedelta(days=i), hol))
     return {
+        "預估涵蓋": {"可估": n_est, "總件數": n_all, "比例": round(n_est / n_all * 100) if n_all else None},
+        "預估狀態": "無法估算" if n_all and not n_est else ("沒有進行中案件" if not n_all else ""),
+        "毛利狀態": margin_state,
+        "工作日進度": {"已過": wd_done, "總數": wd_total, "比例": round(wd_done / wd_total * 100) if wd_total else None},
         "期間": f"本月（{start} ～ {as_of}）", "範圍": f"{owner} 負責的案件" if owner else "全公司",
         "成交件數": len(won), "成交金額": amount, "成交明細": won, "零成交說明": zero_note,
         "目標": tgt, "達成率": round(amount / tgt * 100, 1) if tgt else None,
@@ -182,7 +199,8 @@ def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None
 def risk_signals(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000_000) -> list[dict]:
     from .quotes import quote_valid_until
     from .supervision import flags
-    from .todo_rules import last_activity
+    from .todo_rules import last_activity, rule_days
+    stall_d = rule_days(conn, tenant_id, "stall_days")
     out = []
     fl = flags(conn, tenant_id)
     tenant = conn.execute("SELECT industry FROM tenants WHERE id=?", (tenant_id,)).fetchone()
@@ -195,8 +213,9 @@ def risk_signals(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000
             out.append({**base, "訊號": "高風險標記", "嚴重度": 3, "原因": fl[c["id"]].get("reason") or "",
                         "建議": "確認處理進度並指定期限"})
         last = last_activity(conn, c, as_of)
-        if last and (as_of - last).days >= 14:
-            out.append({**base, "訊號": "案件停滯", "嚴重度": 2, "原因": f"{(as_of - last).days} 天沒有更新（最後 {last}）",
+        if last and (as_of - last).days >= stall_d:
+            out.append({**base, "訊號": "案件停滯", "嚴重度": 2,
+                        "原因": f"{(as_of - last).days} 天沒有更新（最後 {last}，門檻 {stall_d} 天）",
                         "建議": "查看停滯原因，指定下次跟進日"})
         q = latest_quote(conn, c["id"], ("已寄出",))
         if q is not None and int(q["total_incl_tax"]) >= big_amount and not q["customer_decision"]:
@@ -241,43 +260,71 @@ def risk_signals(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000
     return sorted(out, key=lambda r: (-r["嚴重度"], -(r["金額"] or 0)))
 
 
+ACTION_OF = {  # 訊號 → （按鈕文字, 處理頁, 案件頁定位區塊）
+    "負責人待核對": ("指定負責人", "案件頁", "分工"), "未分派": ("指定負責人", "案件頁", "分工"),
+    "查核逾期": ("查核來信", "需求確認與補件", ""), "核對逾期": ("指定負責人", "案件頁", "分工"),
+    "案件停滯": ("要求回報", "案件頁", "交辦"), "高風險標記": ("檢視風險", "案件頁", "交辦"),
+    "大額報價即將失效": ("要求回報", "案件頁", "交辦"), "重要客戶久未聯絡": ("要求回報", "案件頁", "交辦"),
+    "成本缺漏": ("補齊成本", "報價試算", ""), "待我核准": ("審核報價", "核准與寄送", ""),
+    "風險逾期升級": ("裁決處理方式", "案件頁", "交辦"),
+}
+GM_ONLY = ("待我核准", "風險逾期升級")
+WATCH = ("高風險標記", "大額報價即將失效", "重要客戶久未聯絡", "營收集中", "業績進度落後", "案件停滯", "成本缺漏")
+
+
 def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict]:
-    """需要主管或總經理決策的事項：待我核准、逾期升級的風險、高風險與重要客戶異常；依嚴重度、金額、期限排序。"""
+    """需要主管或總經理處理的事項，分三層：
+    - 總經理：「待總經理決策」只有待我核准與逾期升級的風險；一般分派、查核屬「主管處理中」；其他「僅供關注」。
+    - 業務主管：全部列為「待我處理」（待我核准另標）。
+    依嚴重度、影響金額、期限排序；每項附可執行的動作與追蹤中的交辦。"""
     from . import assignments as AS
     from .quotes import pending_for
     out = []
-    for q in pending_for(conn, tenant_id, me["name"]):
-        c = conn.execute("SELECT * FROM cases WHERE id=?", (q["case_id"],)).fetchone()
-        reasons = [r["說明"] for r in json.loads(q["approval_reasons"] or "[]") if r.get("層級") != "業務主管"]
-        out.append({"case_id": c["id"], "類型": "待我核准", "案號": c["case_no"], "客戶": c["company_name"],
-                    "原因": "；".join(reasons) or f"報價 v{q['version']} 待核准", "金額": int(q["total_incl_tax"]),
-                    "期限": "", "負責主管": me["name"], "建議行動": "審核報價", "處理頁": "核准與寄送", "嚴重度": 3})
-    if me["role"] == "總經理":
-        for a in AS.escalated(conn, tenant_id, as_of):
-            out.append({"case_id": a["case_id"], "類型": "風險逾期升級", "案號": a["case_no"] or "", "客戶": a["company_name"] or "",
-                        "原因": f"{a['title']}（{a['owner']}，逾期 {a['逾期天數']} 天）", "金額": a["impact"] or 0,
-                        "期限": a["due_on"], "負責主管": a["created_by"], "建議行動": "確認處理方式或改派",
-                        "處理頁": "案件頁", "嚴重度": 4})
     mgr = conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務主管' AND active=1 ORDER BY id LIMIT 1",
                        (tenant_id,)).fetchone()
     mgr = mgr["name"] if mgr else "業務主管"
     sup = {r["id"]: r["supervisor"] or mgr for r in conn.execute("SELECT id, supervisor FROM cases WHERE tenant_id=?",
                                                                  (tenant_id,))}
-    # 逾期的查核（可疑來信）與逾期的人工核對：主管要先處理
+    for q in pending_for(conn, tenant_id, me["name"]):
+        c = conn.execute("SELECT * FROM cases WHERE id=?", (q["case_id"],)).fetchone()
+        reasons = [r["說明"] for r in json.loads(q["approval_reasons"] or "[]") if r.get("層級") != "業務主管"]
+        out.append({"case_id": c["id"], "類型": "待我核准", "案號": c["case_no"], "客戶": c["company_name"],
+                    "原因": "；".join(reasons) or f"報價 v{q['version']} 待核准", "金額": int(q["total_incl_tax"]),
+                    "期限": "", "負責主管": me["name"], "建議行動": "審核報價", "嚴重度": 3})
+    for a in AS.escalated(conn, tenant_id, as_of):
+        steps = "；".join(f"{h['時間'][:10]} {h['操作者']}{h['動作']}{('：' + h['說明']) if h['說明'] else ''}"
+                          for h in a["log"])
+        out.append({"case_id": a["case_id"], "類型": "風險逾期升級", "案號": a["case_no"] or "", "客戶": a["company_name"] or "",
+                    "原因": f"{a['title']}（{a['owner']}，逾期 {a['逾期天數']} 天）", "金額": a["impact"] or 0,
+                    "期限": a["due_on"], "負責主管": a["created_by"],
+                    "建議行動": "需總經理裁決：延長期限、改派負責人或放棄此案", "歷程": steps, "嚴重度": 4})
     from .dashboards import _todos
     for t in _todos(conn, cfg, tenant_id, as_of):
         if t["分類"] == "逾期" and t["事件"] in ("可疑來信", "人工核對"):
             out.append({"case_id": t["case_id"], "類型": "查核逾期" if t["事件"] == "可疑來信" else "核對逾期",
                         "案號": t["案號"], "客戶": t["客戶"], "原因": f"{t['原因']}（{t['責任人']}，逾期 {t['逾期天數']} 天）",
                         "金額": case_amount(conn, t["case_id"]), "期限": t["期限"], "負責主管": sup.get(t["case_id"], mgr),
-                        "建議行動": t["下一步"], "處理頁": t["處理頁"], "嚴重度": 3})
+                        "建議行動": t["下一步"], "嚴重度": 3})
     for s in risk_signals(conn, cfg, tenant_id, as_of):
-        if s["嚴重度"] < 2 and me["role"] == "總經理":
-            continue
         out.append({"case_id": s["case_id"], "類型": s["訊號"], "案號": s["案號"], "客戶": s["客戶"], "原因": s["原因"],
                     "金額": s["金額"] or 0, "期限": s.get("期限", ""), "負責主管": sup.get(s["case_id"], mgr),
-                    "建議行動": s["建議"], "處理頁": "案件頁", "嚴重度": s["嚴重度"]})
-    return sorted(out, key=lambda r: (-r["嚴重度"], -(r["金額"] or 0), r["期限"] or "9999"))
+                    "建議行動": s["建議"], "嚴重度": s["嚴重度"]})
+    tracking = {}
+    for a in AS.listing(conn, tenant_id, as_of):
+        if a["case_id"]:
+            tracking.setdefault(a["case_id"], []).append(f"{a['kind']}「{a['title'][:20]}」{a['status']}（{a['owner']}，期限 {a['due_on']}）")
+    is_gm = me["role"] == "總經理"
+    for d in out:
+        label, page, focus = ACTION_OF.get(d["類型"], ("開啟案件", "案件頁", ""))
+        d["動作"], d["處理頁"], d["定位"] = label, page, focus
+        d["追蹤"] = "；".join(tracking.get(d["case_id"], [])) if d["case_id"] else ""
+        d.setdefault("歷程", "")
+        if is_gm:
+            d["層級"] = "待總經理決策" if d["類型"] in GM_ONLY else "僅供關注" if d["類型"] in WATCH else "主管處理中"
+        else:
+            d["層級"] = "待我核准" if d["類型"] == "待我核准" else "待我處理"
+    rank = {"待總經理決策": 0, "待我核准": 0, "待我處理": 1, "主管處理中": 2, "僅供關注": 3}
+    return sorted(out, key=lambda r: (rank[r["層級"]], -r["嚴重度"], -(r["金額"] or 0), r["期限"] or "9999"))
 
 
 # ---------- 團隊 ----------
@@ -368,6 +415,7 @@ def personal_analysis(conn, cfg, tenant_id: int, owner: str, as_of: date, months
         "平均毛利率%": round(sum(margins) / len(margins), 1) if margins else None,
         "平均成交天數": round(sum(days) / len(days), 1) if days else None,
         "回購客戶": sum(1 for v in clients.values() if v > 1), "逾期待辦": overdue,
+        "平均難度": round(sum((c["complexity"] or 2) for c in cases) / len(cases), 1) if cases else None,
         "限制": "樣本少於 5 件時只供參考" if len(cases) < 5 else "",
     }
 
@@ -389,6 +437,90 @@ def add_billing(conn, tenant_id: int, case_id: int, kind: str, amount: int, due:
                        (tenant_id, case_id, kind, int(amount), due.isoformat(), note or None, actor))
     conn.commit()
     return cur.lastrowid
+
+
+def add_receipt(conn, tenant_id: int, bill_id: int, amount: int, on: date, actor: str, note: str = "") -> int:
+    """一筆入帳（可分多次）；退款用負數。累計實收不能超過應收，也不能小於 0。"""
+    b = conn.execute("SELECT * FROM billing WHERE id=? AND tenant_id=?", (bill_id, tenant_id)).fetchone()
+    if b is None:
+        raise CaseError("找不到這筆款項")
+    if amount == 0:
+        raise CaseError("入帳金額不能為 0")
+    got = conn.execute("SELECT COALESCE(SUM(amount),0) FROM billing_receipts WHERE bill_id=?", (bill_id,)).fetchone()[0]
+    if got + amount > b["amount"]:
+        raise CaseError(f"累計實收 {got + amount:,} 會超過應收 {b['amount']:,}")
+    if got + amount < 0:
+        raise CaseError("退款不能超過已收金額")
+    if amount < 0 and not (note or "").strip():
+        raise CaseError("退款請填寫原因")
+    cur = conn.execute("INSERT INTO billing_receipts (bill_id, amount, on_date, note, created_by) VALUES (?,?,?,?,?)",
+                       (bill_id, int(amount), on.isoformat(), note or None, actor))
+    total = got + amount
+    conn.execute("UPDATE billing SET received_amount=?, received_on=? WHERE id=?",
+                 (total, on.isoformat() if total >= b["amount"] else None, bill_id))
+    from .cases import log_event
+    log_event(conn, tenant_id, b["case_id"], "退款" if amount < 0 else "入帳", actor, item=b["kind"], amount=amount,
+              received_total=total, remaining=b["amount"] - total)
+    conn.commit()
+    return cur.lastrowid
+
+
+def receipts(conn, bill_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT on_date AS 日期, amount AS 金額, COALESCE(note,'') AS 說明, created_by AS 登錄人 FROM billing_receipts"
+        " WHERE bill_id=? ORDER BY id", (bill_id,))]
+
+
+def aging(conn, tenant_id: int, as_of: date) -> list[dict]:
+    """應收帳齡：依約定到期日分組（未到期、1–30、31–60、61–90、90 天以上）。"""
+    out = []
+    for r in conn.execute("SELECT b.*, c.company_name, c.case_no FROM billing b JOIN cases c ON c.id=b.case_id"
+                          " WHERE b.tenant_id=?", (tenant_id,)):
+        left = r["amount"] - (r["received_amount"] or 0)
+        if left <= 0:
+            continue
+        days = (as_of - date.fromisoformat(r["due_on"])).days
+        grp = "未到期" if days <= 0 else "1–30 天" if days <= 30 else "31–60 天" if days <= 60 else \
+            "61–90 天" if days <= 90 else "90 天以上"
+        out.append({"客戶": r["company_name"], "案號": r["case_no"], "款項": r["kind"], "到期日": r["due_on"],
+                    "未收": left, "逾期天數": max(0, days), "帳齡": grp})
+    order = ["90 天以上", "61–90 天", "31–60 天", "1–30 天", "未到期"]
+    return sorted(out, key=lambda x: (order.index(x["帳齡"]), -x["未收"]))
+
+
+def add_cost(conn, tenant_id: int, case_id: int, item: str, amount: int, on: date, actor: str) -> None:
+    from .cases import get_case
+    get_case(conn, tenant_id, case_id)
+    if not (item or "").strip() or amount <= 0:
+        raise CaseError("請填寫成本項目與正數金額")
+    conn.execute("INSERT INTO case_costs (tenant_id, case_id, item, amount, on_date, created_by) VALUES (?,?,?,?,?,?)",
+                 (tenant_id, case_id, item.strip()[:100], int(amount), on.isoformat(), actor))
+    conn.commit()
+
+
+def settlement(conn, tenant_id: int) -> list[dict]:
+    """實際毛利結算：預估成本（報價成本＋管理費）對照實際成本，標出差異與未結項目。"""
+    out = []
+    for c in conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage=?", (tenant_id, WON)):
+        p = profit_of(conn, c["id"])
+        actual = conn.execute("SELECT COALESCE(SUM(amount),0), COUNT(*) FROM case_costs WHERE case_id=?",
+                              (c["id"],)).fetchone()
+        bills = conn.execute("SELECT COALESCE(SUM(amount),0), COALESCE(SUM(received_amount),0) FROM billing WHERE case_id=?",
+                             (c["id"],)).fetchone()
+        open_items = []
+        if not actual[1]:
+            open_items.append("尚未登錄實際成本")
+        if bills[0] == 0:
+            open_items.append("尚未建立收款排程")
+        elif bills[1] < bills[0]:
+            open_items.append(f"未收 {bills[0] - bills[1]:,}")
+        est = p["成本"]
+        out.append({"案號": c["case_no"], "客戶": c["company_name"], "未稅": p["未稅"], "預估成本": est,
+                    "實際成本": actual[0] if actual[1] else None,
+                    "成本差異": (actual[0] - est) if actual[1] and est is not None else None,
+                    "實際毛利": (p["未稅"] - actual[0]) if actual[1] and p["未稅"] else None,
+                    "未結項目": "、".join(open_items) or "已結清"})
+    return out
 
 
 def update_billing(conn, tenant_id: int, bill_id: int, actor: str, *, accepted_on: Optional[date] = None,

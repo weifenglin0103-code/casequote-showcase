@@ -37,9 +37,15 @@ def _sales_names(conn, tid):
 
 
 def _open(row: dict, back: str):
+    """依動作直接開到對應操作區：案件頁的分工或交辦區、需求確認頁、核准頁。"""
+    if row.get("定位"):
+        st.session_state["case_focus"] = row["定位"]
     if row.get("case_id"):
+        TU.remember_return(back, None, row["case_id"])
         if row.get("處理頁") and row["處理頁"] != "案件頁":
             st.session_state["focus_case"] = row["case_id"]
+            for k in ("rq", "dg", "qt", "cp"):
+                st.session_state.pop(k, None)
             st.session_state["workspace_page"] = row["處理頁"]
         else:
             TU.open_case(row["case_id"], "總覽", back)
@@ -48,39 +54,63 @@ def _open(row: dict, back: str):
 
 
 # ---------- 經營總覽 ----------
-def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12):
+def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = "經營總覽"):
     items = M.decision_list(conn, cfg, tid, me, today)
-    st.subheader(f"需要決策 · {len(items)}")
-    st.caption("排序：嚴重度 → 影響金額 → 期限。點「處理」直接進入對應頁面。")
+    tiers = ["待總經理決策", "主管處理中", "僅供關注"] if me["role"] == "總經理" else ["待我核准", "待我處理"]
+    counts = {t: sum(d["層級"] == t for d in items) for t in tiers}
+    st.subheader("需要決策")
+    st.caption("｜".join(f"{t} {counts[t]}" for t in tiers) + "　排序：嚴重度 → 影響金額 → 期限；按鈕直接開到對應操作區。")
     if not items:
         st.success("目前沒有需要決策的事項。")
         return
-    for i, d in enumerate(items[:limit]):
-        with st.container(border=True):
-            a, b = st.columns([5, 1], vertical_alignment="center")
-            tone = "red" if d["嚴重度"] >= 3 else "orange"
-            a.markdown(f":{tone}-badge[{d['類型']}] **{safe_text(d['客戶'])}** :gray[{safe_text(d['案號'])}]　"
-                       f"{safe_text(d['原因'])}  \n:gray[影響 {money(d['金額']) if d['金額'] else '—'}"
-                       f"｜期限 {d['期限'] or '未設定'}｜負責主管 {safe_text(d['負責主管'])}｜建議：{safe_text(d['建議行動'])}]")
-            b.button("處理", key=f"{key}_d{i}", type="primary", width="stretch", on_click=_open, args=(d, "經營總覽"))
-    if len(items) > limit:
-        st.caption(f"另有 {len(items) - limit} 項，請到「風險與交辦」查看。")
+    shown = 0
+    for tier in tiers:
+        rows = [d for d in items if d["層級"] == tier]
+        if not rows:
+            continue
+        with st.expander(f"{tier} · {len(rows)}", expanded=tier in ("待總經理決策", "待我核准", "待我處理")):
+            if tier == "主管處理中":
+                st.caption("一般分派、來信查核由業務主管處理，這裡只供追蹤；逾期且達重大門檻的才會升到「待總經理決策」。")
+            for i, d in enumerate(rows):
+                if shown >= limit and tier != "待總經理決策":
+                    st.caption(f"另有 {len(rows) - i} 項，請到「風險與交辦」查看。")
+                    break
+                shown += 1
+                with st.container(border=True):
+                    a, b = st.columns([5, 1], vertical_alignment="center")
+                    tone = "red" if d["嚴重度"] >= 3 else "orange"
+                    a.markdown(f":{tone}-badge[{d['類型']}] **{safe_text(d['客戶'])}** :gray[{safe_text(d['案號'])}]　"
+                               f"{safe_text(d['原因'])}  \n:gray[影響 {money(d['金額']) if d['金額'] else '—'}"
+                               f"｜期限 {d['期限'] or '未設定'}｜負責主管 {safe_text(d['負責主管'])}｜{safe_text(d['建議行動'])}]")
+                    if d["追蹤"]:
+                        a.caption(f"追蹤中：{safe_text(d['追蹤'])}")
+                    if d["歷程"]:
+                        a.caption(f"主管處理歷程：{safe_text(d['歷程'])}")
+                    b.button(d["動作"], key=f"{key}_{tier}_{i}", type="primary", width="stretch", on_click=_open,
+                             args=(d, back))
 
 
 def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
     ov = M.overview(conn, cfg, tid, today, owner)
     st.caption(f"期間：{ov['期間']}｜範圍：{ov['範圍']}｜成交依簽約日歸月，金額為最新已核准／已寄出報價含稅")
     c = st.columns(4)
+    wp = ov["工作日進度"]
     c[0].metric("本月成交", money(ov["成交金額"]), f"{ov['成交件數']} 件｜上月同期 {money(ov['上月同期'])}",
                 delta_color="off", border=True)
     c[1].metric("目標達成率", "未設定目標" if ov["達成率"] is None else f"{ov['達成率']}%",
-                "" if ov["目標"] is None else f"目標 {money(ov['目標'])}｜差 {money(ov['目標差額'])}｜剩 {ov['剩餘工作日']} 工作日",
+                (f"工作日已過 {wp['已過']}／{wp['總數']}（{wp['比例']}%）"
+                 + ("" if ov["目標"] is None else f"｜目標 {money(ov['目標'])}｜差 {money(ov['目標差額'])}")
+                 + f"｜剩 {ov['剩餘工作日']} 工作日"), delta_color="off", border=True)
+    c[2].metric("預估毛利率", ov["毛利狀態"] or (f"{ov['毛利率']}%" if ov["毛利率"] is not None else "暫無資料"),
+                "" if ov["毛利狀態"] else f"毛利 {money(ov['毛利'])}"
+                + (f"｜{len(ov['毛利資料不全'])} 件資料不全" if ov["毛利資料不全"] else ""),
                 delta_color="off", border=True)
-    c[2].metric("預估毛利率", "無資料" if ov["毛利率"] is None else f"{ov['毛利率']}%",
-                f"毛利 {money(ov['毛利'])}" + (f"｜{len(ov['毛利資料不全'])} 件資料不全" if ov["毛利資料不全"] else ""),
-                delta_color="off", border=True)
-    c[3].metric("有效報價／預估成交", money(ov["有效報價金額"]), f"預估成交 {money(ov['預估成交']['合計'])}",
-                delta_color="off", border=True)
+    cov = ov["預估涵蓋"]
+    c[3].metric("預估成交", ov["預估狀態"] or money(ov["預估成交"]["合計"]),
+                f"可估 {cov['可估']}／{cov['總件數']} 件（涵蓋 {cov['比例'] if cov['比例'] is not None else '—'}%）"
+                f"｜有效報價 {money(ov['有效報價金額'])}", delta_color="off", border=True)
+    if ov["預估狀態"] == "無法估算":
+        st.warning(f"預估成交無法估算：{cov['總件數']} 件進行中案件都還沒有報價。補上報價後才會計入（明細見下方「預估成交」）。")
     if ov["零成交說明"]:
         st.info(ov["零成交說明"])
     with st.expander("成交明細與定義"):
@@ -102,11 +132,33 @@ def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
             st.dataframe(pd.DataFrame(ov["預估成交"]["無法估算"]).drop(columns=["case_id"]), width="stretch", hide_index=True)
 
 
-def overview_page(conn, cfg, tid, me, today):
+def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model: str = ""):
+    from . import insights as IN
     scope_caption(me, None)
     decisions(conn, cfg, tid, me, today, "ov")
     st.subheader("業績與獲利")
     kpi_panel(conn, cfg, tid, me, today)
+    st.subheader("經營健康度")
+    h = IN.health(conn, cfg, tid, today)
+    st.caption(("綜合 " + str(h["綜合"]) + " 分｜" if h["綜合"] is not None else "") + h["說明"])
+    st.dataframe(pd.DataFrame(h["構面"]), width="stretch", hide_index=True)
+    st.subheader("未來 7／30／90 天")
+    st.caption("成交預測只計有預計成交日且有報價的案件（金額 × 成交機率）；收款為到期未收款項。")
+    st.dataframe(pd.DataFrame(IN.forecast(conn, cfg, tid, today)), width="stretch", hide_index=True)
+    with st.expander("客戶流失風險與獲利"):
+        st.caption("風險依成交機率低於 30% 或有逾期待辦；獲利只計有成本資料的成交案件，供主管覆核。")
+        st.dataframe(pd.DataFrame(IN.customers(conn, cfg, tid, today)), width="stretch", hide_index=True)
+    if gemini_key:
+        if st.button("AI 經營建議", icon=":material/auto_awesome:"):
+            try:
+                with st.spinner("產生中…"):
+                    st.session_state["ov_ai"] = IN.ai_business(conn, cfg, tid, today, gemini_key, gemini_model)
+            except Exception as e:  # noqa: BLE001
+                st.error(f"AI 經營建議失敗：{type(e).__name__}")
+        if st.session_state.get("ov_ai"):
+            with st.container(border=True):
+                st.markdown("**AI 經營建議（草稿：事實／推估／建議，數字都來自上方表格；不會執行任何動作）**")
+                st.text(st.session_state["ov_ai"])
     st.subheader("團隊負荷")
     st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
 
@@ -233,10 +285,24 @@ def team_page(conn, cfg, tid, me, today):
             st.caption(pa["限制"])
         st.dataframe(pd.DataFrame([{"指標": k, "數值": "—" if v is None else v} for k, v in pa.items() if k != "限制"]),
                      width="stretch", hide_index=True)
+    from . import insights as IN
+    sug = IN.team_suggestions(conn, cfg, tid, today)
+    st.subheader("團隊建議（規則）")
+    if sug:
+        st.dataframe(pd.DataFrame(sug), width="stretch", hide_index=True)
+    else:
+        st.caption("目前沒有需要調整的地方（依點數、逾期、退件規則判斷）。")
     st.subheader("分派與交接")
     sugg = TM.suggest_owner(conn, cfg, tid, today)
     if sugg:
         st.caption(f"分派建議（規則）：{sugg['業務']}｜{sugg['依據']}。僅供參考，由主管決定。")
+    _cs = [dict(r) for r in conn.execute("SELECT id, case_no, company_name FROM cases WHERE tenant_id=?"
+                                         " AND stage NOT IN ('簽約','未成交') ORDER BY case_no", (tid,))]
+    if _cs:
+        with st.expander("比較候選負責人（多因素）"):
+            cc = st.selectbox("案件", _cs, format_func=lambda r: f"{r['case_no']} {r['company_name']}", key="cand_case")
+            st.dataframe(pd.DataFrame(IN.candidates(conn, cfg, tid, cc["id"], today)), width="stretch", hide_index=True)
+            st.caption("排序：近 7 天可用 → 同客戶經驗 → 工作量點數 → 逾期。產業經驗以成交經驗代替（同公司同產業）。")
     cases = [dict(r) for r in conn.execute("SELECT id, case_no, company_name, owner, needs_review FROM cases"
                                            " WHERE tenant_id=? AND stage NOT IN ('簽約','未成交') ORDER BY case_no", (tid,))]
     with st.form("batch_assign", border=True):
@@ -312,6 +378,26 @@ def finance_page(conn, cfg, tid, me, today):
                     except CaseError as e:
                         st.error(str(e))
     if f["明細"]:
+        with st.form("bill_rcpt", border=True):
+            st.markdown("**登錄入帳（可分多次；退款填負數並寫原因）**")
+            b = st.selectbox("款項", f["明細"], format_func=lambda r: f"#{r['id']} {r['案號']} {r['kind']} 應收 {money(r['amount'])}"
+                             f"｜已收 {money(r['received_amount'] or 0)}｜未收 {money(r['amount'] - (r['received_amount'] or 0))}",
+                             key="rc_b")
+            c1, c2, c3 = st.columns(3)
+            ramt = c1.number_input("金額", step=10000, value=0, key="rc_amt")
+            rday = c2.date_input("入帳日", value=today, key="rc_day")
+            rnote = c3.text_input("說明", key="rc_note")
+            if st.form_submit_button("登錄入帳", type="primary"):
+                try:
+                    M.add_receipt(conn, tid, b["id"], int(ramt), rday, me["name"], rnote)
+                    st.session_state["_flash"] = "已登錄"
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
+        ag = M.aging(conn, tid, today)
+        if ag:
+            st.markdown("**應收帳齡**")
+            st.dataframe(pd.DataFrame(ag), width="stretch", hide_index=True)
         df = pd.DataFrame(f["明細"])[["id", "案號", "客戶", "kind", "amount", "due_on", "accepted_on", "invoiced_on",
                                      "invoice_no", "received_on", "received_amount"]]
         st.dataframe(df.rename(columns={"kind": "款項", "amount": "應收", "due_on": "應收日", "accepted_on": "驗收日",
@@ -323,20 +409,39 @@ def finance_page(conn, cfg, tid, me, today):
             c1, c2, c3 = st.columns(3)
             acc = c1.checkbox("已交付驗收")
             inv = c2.text_input("發票號碼")
-            rec = c3.number_input("實收金額（0＝未收）", min_value=0, step=10000)
+            c3.caption("入帳請用上方「登錄入帳」，可分多次")
             if st.form_submit_button("更新"):
                 try:
                     M.update_billing(conn, tid, b["id"], me["name"], accepted_on=today if acc else None,
-                                     invoiced_on=today if inv else None, invoice_no=inv,
-                                     received_on=today if rec else None, received_amount=int(rec) if rec else None)
+                                     invoiced_on=today if inv else None, invoice_no=inv)
                     st.session_state["_flash"] = "已更新"
                     st.rerun()
                 except CaseError as e:
                     st.error(str(e))
     else:
         st.info("尚未建立任何收款排程。簽約後在上方新增訂金、分期或尾款。")
+    st.subheader("實際毛利結算")
+    stl = M.settlement(conn, tid)
+    if stl:
+        st.dataframe(pd.DataFrame(stl), width="stretch", hide_index=True)
+        with st.form("cost_add", border=False):
+            won2 = [dict(r) for r in conn.execute("SELECT id, case_no, company_name FROM cases WHERE tenant_id=? AND stage='簽約'",
+                                                  (tid,))]
+            cs = st.selectbox("案件", won2, format_func=lambda r: f"{r['case_no']} {r['company_name']}", key="ct_case")
+            c1, c2 = st.columns(2)
+            item = c1.text_input("實際成本項目", key="ct_item")
+            amt = c2.number_input("金額（未稅）", min_value=0, step=10000, key="ct_amt")
+            if st.form_submit_button("登錄實際成本"):
+                try:
+                    M.add_cost(conn, tid, cs["id"], item, int(amt), today, me["name"])
+                    st.session_state["_flash"] = "已登錄實際成本"
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
+    else:
+        st.caption("沒有簽約案件可結算。")
     if f["實際毛利"]:
-        st.markdown("**實際毛利（依已收款比例攤算）**")
+        st.markdown("**依已收款比例攤算的毛利**")
         st.dataframe(pd.DataFrame(f["實際毛利"]), width="stretch", hide_index=True)
 
 
@@ -359,13 +464,17 @@ def weekly_page(conn, cfg, tid, me, today, gemini_key: str, gemini_model: str, l
         if start > end:
             st.error("統計起日須早於或等於迄日。")
             return
-    brief = st.toggle("總經理精簡版", value=me["role"] == "總經理", key="wk_brief")
-    r = W.meeting_report(conn, cfg, tid, start, end, today)
+    c1, c2 = st.columns(2)
+    brief = c1.toggle("總經理精簡版", value=me["role"] == "總經理", key="wk_brief")
+    cmp_mode = c2.segmented_control("比較基準", ["上週同期", "前一等長期間"], default="上週同期", key="wk_cmp") or "上週同期"
+    from . import workdate as WD
+    r = W.meeting_report(conn, cfg, tid, start, end, today, cmp_mode,
+                         demo_date=today if WD.is_demo(conn, cfg) else None)
     ai_key = f"wk_ai_{start}_{end}"
     if st.session_state.get(ai_key):
         r["ai_summary"] = st.session_state[ai_key]
     view = W.gm_brief(r) if brief else r
-    st.caption(f"期間 {r['start']} ～ {r['end']}｜比較 {r['prev']}｜資料截止 {r['cutoff']}"
+    st.caption(f"統計期間 {r['start']} ～ {r['end']}｜比較 {r['prev']}｜基準 {r['basis']}｜產生時間 {r['cutoff']}"
                "｜標記：事實＝系統紀錄、推估＝規則估算、建議＝需人判斷")
     b = st.columns(5)
     b[0].download_button("PDF 摘要", W.to_pdf(view), f"weekly-{start}_{end}.pdf", "application/pdf", width="stretch")
@@ -395,6 +504,16 @@ def weekly_page(conn, cfg, tid, me, today, gemini_key: str, gemini_model: str, l
             st.caption(s["note"])
         if s["rows"]:
             st.dataframe(pd.DataFrame(s["rows"]), width="stretch", hide_index=True)
+            nos = sorted({x.get("案號") for x in s["rows"] if x.get("案號")})
+            if nos and me["role"] in ("業務主管", "總經理"):
+                o1, o2 = st.columns([3, 1])
+                pick = o1.selectbox("從這一節開啟案件", nos, key=f"wk_open_{s['title']}", label_visibility="collapsed")
+                if o2.button("開啟案件／交辦", key=f"wk_go_{s['title']}", width="stretch"):
+                    cid = conn.execute("SELECT id FROM cases WHERE tenant_id=? AND case_no=?", (tid, pick)).fetchone()
+                    if cid:
+                        st.session_state["case_focus"] = "交辦"
+                        TU.open_case(cid["id"], "總覽", "主管週報")
+                        st.rerun()
         else:
             st.caption("（無）")
     with st.expander("歷史版本"):
@@ -403,10 +522,28 @@ def weekly_page(conn, cfg, tid, me, today, gemini_key: str, gemini_model: str, l
             st.caption("尚未保存任何版本。")
         else:
             st.dataframe(pd.DataFrame(vs), width="stretch", hide_index=True)
-            v = st.selectbox("下載版本", vs, format_func=lambda x: f"#{x['id']} {x['period_start']}～{x['period_end']}"
-                             f"（{x['created_by']}，截止 {x['cutoff']}）")
+            fmt = lambda x: f"#{x['id']} {x['period_start']}～{x['period_end']}（{x['created_by']}，{x['cutoff']}）"  # noqa: E731
+            v = st.selectbox("版本", vs, format_func=fmt)
             old = W.load_version(conn, tid, v["id"])
             st.download_button("下載此版 PDF", W.to_pdf(old), f"weekly-v{v['id']}.pdf", "application/pdf")
+            if v["manager_note"]:
+                st.caption(f"主管批註：{v['manager_note']}（{v['note_by']}，{v['note_at']}）")
+            if me["role"] == "業務主管":
+                note = st.text_area("主管批註與下週安排（送交總經理前填寫）", value=v["manager_note"] or "", key=f"wk_note_{v['id']}")
+                if st.button("儲存批註", key=f"wk_nb_{v['id']}"):
+                    W.set_note(conn, tid, v["id"], note, me["name"], me["role"])
+                    st.session_state["_flash"] = "已儲存批註"
+                    st.rerun()
+            if len(vs) >= 2:
+                st.markdown("**版本比較**")
+                other = st.selectbox("與這一版比較", [x for x in vs if x["id"] != v["id"]], format_func=fmt, key="wk_cmpv")
+                a, b = sorted([v, other], key=lambda x: x["id"])
+                diff = W.compare_versions(W.load_version(conn, tid, a["id"]), W.load_version(conn, tid, b["id"]))
+                st.caption(f"#{a['id']} → #{b['id']}")
+                if diff:
+                    st.dataframe(pd.DataFrame(diff), width="stretch", hide_index=True)
+                else:
+                    st.caption("兩版內容相同。")
     with st.expander("寄送（原主管週報）"):
         legacy(start, end)
 

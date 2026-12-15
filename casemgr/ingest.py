@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import json
-from datetime import date, datetime
+from datetime import date
 from email import policy
 from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime

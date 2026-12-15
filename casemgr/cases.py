@@ -247,6 +247,36 @@ def _default_value(f) -> Any:
     return int(n) if n == n.to_integral_value() else float(n)
 
 
+_SPLIT = re.compile(r"\s*(?:＋|\+|、|，|,|／|/|；|;|和|及|與|跟)\s*")
+
+
+def canon_value(value: Any) -> str:
+    """比對用的標準形：文字依「＋、，/和及與」拆成集合（順序與分隔符號不影響），數字統一格式。
+    否定或限定詞（僅限、不含、除了…）保留在詞裡，「僅限國語」與「國語」仍視為不同。"""
+    if isinstance(value, bool) or value is None:
+        return json.dumps(value)
+    if isinstance(value, (int, float)):
+        return json.dumps(float(value))
+    if isinstance(value, list):
+        items = value
+    else:
+        items = _SPLIT.split(str(value).strip())
+    toks = sorted({str(t).strip().replace(" ", "") for t in items if str(t).strip()})
+    return json.dumps(toks, ensure_ascii=False)
+
+
+def needs_breakdown(conn, cfg: Config, tenant_id: int, case_id: int, required_only: bool = True) -> dict:
+    """同一份欄位清單：缺漏、待確認（建議值）、衝突、已確認；各處（成交機率、分工、看板、經營總覽）都用這份。"""
+    out = {"缺漏": [], "待確認": [], "衝突": [], "已確認": []}
+    for v in field_views(conn, cfg, tenant_id, case_id):
+        if required_only and not v.field.required:
+            continue
+        key = {"缺漏": "缺漏", "建議值": "待確認", "衝突": "衝突", "已確認": "已確認"}[v.status]
+        out[key].append(v.field.label)
+    out["總數"] = sum(len(x) for x in out.values())
+    return out
+
+
 def field_views(conn, cfg: Config, tenant_id: int, case_id: int) -> list[FieldView]:
     tenant = get_tenant(conn, tenant_id)
     case = get_case(conn, tenant_id, case_id)
@@ -269,9 +299,18 @@ def field_views(conn, cfg: Config, tenant_id: int, case_id: int) -> list[FieldVi
             v.status, v.suggested = "建議值", case["company_name"]
             v.note = "歸案時的公司名稱，請確認是否為客戶公司全名"
         elif cands:
+            # 語意去重：同一組值（例「國語＋台語」與「國語、台語」）只算一個；同一來源的等值候選只留一筆
+            seen, uniq = set(), []
+            for c in cands:
+                k = (c["source_id"], canon_value(c["value"]))
+                if k in seen:
+                    continue
+                seen.add(k)
+                uniq.append(c)
+            cands = v.candidates = uniq
             top = cands[0]
             v.suggested, v.suggested_candidate_id = top["value"], top["id"]
-            distinct = {json.dumps(c["value"], ensure_ascii=False, sort_keys=True) for c in cands}
+            distinct = {canon_value(c["value"]) for c in cands}
             if len(distinct) > 1:
                 v.status = "衝突"
                 v.note = f"依來源優先建議採「{top['kind']} {top['said_on']}」，其他來源值不同，需人工確認"
@@ -308,6 +347,35 @@ def confirm_field(conn, cfg: Config, tenant_id: int, case_id: int, field: str, v
         conn.execute("UPDATE cases SET contact_email=? WHERE id=?", (normalize_email(value), case_id))
     log_event(conn, tenant_id, case_id, "確認需求欄位", actor, field=field, value=value, version=ver, reason=reason)
     conn.commit()
+
+
+def undo_confirm(conn, cfg: Config, tenant_id: int, case_id: int, field: str, actor: str) -> Any:
+    """誤改可復原：撤回最新一次確認，回到前一版（沒有前一版就回到未確認）。撤回動作留在異動紀錄。"""
+    get_case(conn, tenant_id, case_id)
+    rows = conn.execute("SELECT * FROM requirements WHERE case_id=? AND field=? ORDER BY version DESC LIMIT 2",
+                        (case_id, field)).fetchall()
+    if not rows:
+        raise CaseError("這個欄位還沒有確認過，無法復原")
+    conn.execute("DELETE FROM requirements WHERE case_id=? AND field=? AND version=?", (case_id, field, rows[0]["version"]))
+    prev = json.loads(rows[1]["value"]) if len(rows) > 1 else None
+    log_event(conn, tenant_id, case_id, "復原需求欄位", actor, field=field, undone=json.loads(rows[0]["value"]),
+              back_to=prev)
+    conn.commit()
+    return prev
+
+
+def confirm_many(conn, cfg: Config, tenant_id: int, case_id: int, fields: list[str], actor: str,
+                 reason: str = "批次確認建議值") -> int:
+    """批次確認：只確認勾選的欄位，採用目前的建議值；衝突與缺漏不能批次確認。"""
+    views = {v.field.code: v for v in field_views(conn, cfg, tenant_id, case_id)}
+    n = 0
+    for code in fields:
+        v = views.get(code)
+        if v is None or v.status != "建議值":
+            raise CaseError(f"「{v.field.label if v else code}」不是建議值，請逐欄確認")
+        confirm_field(conn, cfg, tenant_id, case_id, code, v.suggested, actor, reason, v.suggested_candidate_id)
+        n += 1
+    return n
 
 
 def _validate_value(f: FieldDef, value: Any) -> None:

@@ -377,6 +377,43 @@ CREATE TABLE IF NOT EXISTS weekly_reports (
     created_by TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- 無期限待辦的處理期限（主管批次設定），或刻意不設期限的原因
+CREATE TABLE IF NOT EXISTS todo_due (
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    event TEXT NOT NULL,
+    due TEXT,
+    no_due_reason TEXT,
+    set_by TEXT NOT NULL,
+    PRIMARY KEY (case_id, event)
+);
+-- 最近瀏覽與收藏的案件
+CREATE TABLE IF NOT EXISTS case_marks (
+    staff TEXT NOT NULL,
+    tenant_id INTEGER NOT NULL,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    starred INTEGER NOT NULL DEFAULT 0,
+    viewed_at TEXT,
+    PRIMARY KEY (tenant_id, staff, case_id)
+);
+-- 實際成本（結算用）
+CREATE TABLE IF NOT EXISTS case_costs (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    item TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    on_date TEXT NOT NULL,
+    created_by TEXT NOT NULL
+);
+-- 每筆入帳（可多次部分入帳；退款為負數）
+CREATE TABLE IF NOT EXISTS billing_receipts (
+    id INTEGER PRIMARY KEY,
+    bill_id INTEGER NOT NULL REFERENCES billing(id),
+    amount INTEGER NOT NULL,
+    on_date TEXT NOT NULL,
+    note TEXT,
+    created_by TEXT NOT NULL
+);
 -- 畫面上可調的系統設定（寄信模式、收信信箱開關等）；tenant_id=0 為全系統。密碼類一律留在 Secrets
 CREATE TABLE IF NOT EXISTS app_settings (
     tenant_id INTEGER NOT NULL DEFAULT 0,
@@ -411,6 +448,7 @@ MIGRATIONS = {
                "replied_on": "TEXT", "customer_decision": "TEXT",   # 客戶回覆日；客戶要求改價／確認
                "special_terms": "TEXT", "payment_terms": "TEXT", "submit_note": "TEXT",  # 特殊條款、付款條件、送審原因
                "approval_reasons": "TEXT"},                         # 分級授權判斷依據（JSON）
+    "weekly_reports": {"manager_note": "TEXT", "note_by": "TEXT", "note_at": "TEXT"},   # 主管批註
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
               "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},

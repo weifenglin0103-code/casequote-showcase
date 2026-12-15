@@ -26,11 +26,22 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
     from .todo_rules import rule_days
     hold = snoozed(conn, tenant_id, as_of)
 
+    overrides = {(r["case_id"], r["event"]): r for r in conn.execute(
+        "SELECT d.* FROM todo_due d JOIN cases c ON c.id=d.case_id WHERE c.tenant_id=?", (tenant_id,))}
+
     def add(case, event, due, status, reason, next_step):
         keys = case.keys()
         cid = case["case_id"] if "case_id" in keys else case["id"]
         if (cid, event) in hold:          # 稍後提醒：時間到之前不出現
             return
+        ov = overrides.get((cid, event))
+        if ov is not None and not due:   # 主管替無期限事項設的處理期限，或刻意不設期限的原因
+            if ov["due"]:
+                due = date.fromisoformat(ov["due"])
+                status = "已逾期" if due < as_of else "今天到期" if due == as_of else "已排定"
+                reason = f"{reason}（{ov['set_by']} 設定處理期限）"
+            elif ov["no_due_reason"]:
+                reason = f"{reason}（刻意不設期限：{ov['no_due_reason']}）"
         out.append({"案號": case["case_no"], "客戶": case["company_name"], "責任人": case["owner"] or "未指定",
                     "事件": event, "期限": due.isoformat() if isinstance(due, date) else (due or ""),
                     "狀態": status, "原因": reason, "下一步": next_step, "case_id": cid})
@@ -150,7 +161,7 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
             st = "已逾期" if due < as_of else "今天到期" if due == as_of else "已排定"
             back = f"（主管退回：{a['review_note']}）" if a["review_note"] else ""
             add({**row, "owner": a["owner"]}, a["kind"], due, st, f"{a['created_by']}：{a['title']}{back}",
-                "到案件頁回報處理結果")
+                "到案件頁回覆業務" if a["kind"] == "求助" else "到案件頁回報處理結果")
         else:
             add({**row, "owner": a["created_by"]}, f"{a['kind']}待複核", "", "待處理",
                 f"{a['owner']} 已回報：{(a['report'] or '')[:60]}", "接受結案或退回補充")

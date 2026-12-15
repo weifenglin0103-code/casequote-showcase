@@ -504,7 +504,6 @@ def _bulk_panel(conn, cfg) -> None:
 
 def _demo_panel(conn, cfg) -> None:
     """展示用：載入或移除示範成交資料（客戶名稱以「示範｜」開頭，可一鍵移除）。"""
-    from datetime import date
 
     from . import demo_data as DD
     with st.expander("示範成交資料（展示用）", icon=":material/science:"):

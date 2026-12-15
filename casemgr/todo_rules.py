@@ -4,7 +4,7 @@
 | 需求待確認 | 可行性評估中、必填欄位還沒確認或有衝突          | 欄位都確認 |
 | 首次聯絡 | 新案件建立滿 24 小時仍無聯絡紀錄、通話逐字稿、業務筆記或寄出的信 | 記一筆聯絡 |
 | 報價追蹤 | 正式報價寄出 3 天後仍未收到回覆                | 記錄「客戶已回覆」或客戶決定 |
-| 案件停滯 | 進行中案件 7 天沒有任何更新                    | 有新的紀錄或異動 |
+| 進度落後 | 進行中案件 7 天沒有任何更新（14 天升為「案件停滯」）| 有新的紀錄或異動 |
 | 關係維護 | 重要客戶 14 天未聯絡，或成交後滿 30 天          | 記一筆聯絡 |
 已結案（簽約、未成交）的案件退出一般追蹤，只留成交後的關係維護。
 """
@@ -15,9 +15,9 @@ from datetime import date, timedelta
 from . import app_settings as AS
 
 DEFAULTS = {"first_contact_hours": 24, "quote_reply_days": 3, "quote_expiry_days": 3, "stale_days": 7,
-            "vip_days": 14, "after_won_days": 30}
+            "stall_days": 14, "vip_days": 14, "after_won_days": 30}
 LABELS = {"first_contact_hours": "首次聯絡（小時）", "quote_reply_days": "報價寄出後追蹤（天）",
-          "quote_expiry_days": "報價效期提醒（剩幾天）", "stale_days": "案件停滯（天）",
+          "quote_expiry_days": "報價效期提醒（剩幾天）", "stale_days": "進度落後（天）", "stall_days": "案件停滯（天）",
           "vip_days": "重要客戶未聯絡（天）", "after_won_days": "成交後關懷（天）"}
 ACTIVE = ("可行性評估", "提案", "範圍確認", "議價")
 
@@ -77,6 +77,7 @@ def follow_rules(conn, cfg, tenant_id: int, as_of: date, add, existing: list | N
     first_h = rule_days(conn, tenant_id, "first_contact_hours")
     reply_d = rule_days(conn, tenant_id, "quote_reply_days")
     stale_d = rule_days(conn, tenant_id, "stale_days")
+    stall_d = rule_days(conn, tenant_id, "stall_days")
     vip_d = rule_days(conn, tenant_id, "vip_days")
     won_d = rule_days(conn, tenant_id, "after_won_days")
     for c in conn.execute("SELECT * FROM cases WHERE tenant_id=?", (tenant_id,)).fetchall():
@@ -127,11 +128,17 @@ def follow_rules(conn, cfg, tenant_id: int, as_of: date, add, existing: list | N
             last = last_activity(conn, c, as_of)
             if last and c["id"] not in busy and not any(
                     t.get("case_id") == c["id"] and t["事件"] in ("首次聯絡", "報價追蹤") for t in (existing or [])):
-                due = last + timedelta(days=stale_d)
-                st = _due_status(due, as_of)
-                if st:
-                    add(c, "案件停滯", due, st, f"最後更新 {last}，已 {(as_of - last).days} 天沒有進度",
-                        "補記進度、調整預計成交日或填寫暫停原因")
+                days = (as_of - last).days
+                if days >= stall_d:            # 分級：7 天進度落後、14 天案件停滯（門檻寫在原因裡，各頁一致）
+                    due = last + timedelta(days=stall_d)
+                    add(c, "案件停滯", due, _due_status(due, as_of), f"最後更新 {last}，已 {days} 天沒有進度（門檻 {stall_d} 天）",
+                        "補記進度、調整預計成交日或填寫暫停原因；主管需關注")
+                else:
+                    due = last + timedelta(days=stale_d)
+                    st = _due_status(due, as_of)
+                    if st:
+                        add(c, "進度落後", due, st, f"最後更新 {last}，已 {days} 天沒有進度（門檻 {stale_d} 天，{stall_d} 天升為停滯）",
+                            "補記進度、調整預計成交日或填寫暫停原因")
         # 關係維護：重要客戶久未聯絡、成交後關懷
         if c["important"] and stage in ACTIVE + ("簽約",):
             base = last_c or first

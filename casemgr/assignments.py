@@ -12,6 +12,7 @@ from typing import Optional
 from .cases import CaseError, get_case, log_event
 
 KINDS = ("交辦", "風險")
+HELP = "求助"
 MANAGER_ROLES = ("業務主管", "總經理")
 
 
@@ -51,6 +52,27 @@ def create(conn, tenant_id: int, case_id: Optional[int], kind: str, title: str, 
     return cur.lastrowid
 
 
+def ask_help(conn, tenant_id: int, case_id: int, actor: str, question: str, due: date,
+             today: Optional[date] = None) -> int:
+    """業務向主管求助：帶入案號、問題與需要回覆的期限；主管回覆後即結案，業務在案件頁看得到回覆。"""
+    c = get_case(conn, tenant_id, case_id)
+    if not (question or "").strip():
+        raise CaseError("請寫下要請主管協助的問題")
+    if today and due < today:
+        raise CaseError("回覆期限不能早於今天")
+    mgr = c["supervisor"] or (conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務主管' AND active=1"
+                                          " ORDER BY id LIMIT 1", (tenant_id,)).fetchone() or {"name": None})["name"]
+    if not mgr:
+        raise CaseError("找不到業務主管")
+    cur = conn.execute("INSERT INTO assignments (tenant_id, case_id, kind, title, owner, due_on, created_by)"
+                       " VALUES (?,?,?,?,?,?,?)", (tenant_id, case_id, HELP, question.strip()[:200], mgr,
+                                                   due.isoformat(), actor))
+    _log(conn, cur.lastrowid, actor, "求助", f"{c['case_no']}：{question.strip()[:200]}，請在 {due} 前回覆")
+    log_event(conn, tenant_id, case_id, "向主管求助", actor, to=mgr, due=due.isoformat())
+    conn.commit()
+    return cur.lastrowid
+
+
 def report(conn, tenant_id: int, aid: int, actor: str, text: str) -> None:
     a = get(conn, tenant_id, aid)
     if actor != a["owner"]:
@@ -59,6 +81,13 @@ def report(conn, tenant_id: int, aid: int, actor: str, text: str) -> None:
         raise CaseError("這筆已結案")
     if not (text or "").strip():
         raise CaseError("請填寫回報內容")
+    if a["kind"] == HELP:            # 求助：主管回覆即結案
+        conn.execute("UPDATE assignments SET status='已結案', report=?, reported_at=datetime('now'), closed_by=?,"
+                     " closed_at=datetime('now') WHERE id=?", (text.strip()[:2000], actor, aid))
+        _log(conn, aid, actor, "回覆", text.strip()[:300])
+        log_event(conn, tenant_id, a["case_id"], "回覆求助", actor, to=a["created_by"])
+        conn.commit()
+        return
     conn.execute("UPDATE assignments SET status='待複核', report=?, reported_at=datetime('now') WHERE id=?",
                  (text.strip()[:2000], aid))
     _log(conn, aid, actor, "回報", text.strip()[:300])
@@ -101,6 +130,7 @@ def listing(conn, tenant_id: int, as_of: date, owner: Optional[str] = None, open
         d = dict(r)
         d["逾期天數"] = max(0, (as_of - date.fromisoformat(r["due_on"])).days) if r["status"] == "進行中" else 0
         d["升級"] = bool(r["kind"] == "風險" and r["status"] != "已結案" and d["逾期天數"] > 0)
+        d["log"] = history(conn, r["id"])
         out.append(d)
     return out
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 from . import assignments as AS
@@ -25,10 +25,23 @@ def _period_won(conn, tid, s, e):
             "毛利率%": round(sum(w["毛利"] for w in gp) / ex * 100, 1) if ex else None, "明細": won}
 
 
-def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Optional[date] = None) -> dict:
-    as_of = as_of or end
+def compare_period(start: date, end: date, mode: str = "上週同期") -> tuple[date, date]:
+    """比較期間：預設上週相同星期（週一至週三比上週一至週三）；也可選前一等長期間。"""
     days = (end - start).days + 1
-    ps, pe = start - timedelta(days=days), start - timedelta(days=1)
+    if mode == "前一等長期間" or days > 7:
+        return start - timedelta(days=days), start - timedelta(days=1)
+    return start - timedelta(days=7), end - timedelta(days=7)
+
+
+def taipei_now() -> str:
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Asia/Taipei")).strftime("%Y-%m-%d %H:%M（台北時間）")
+
+
+def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Optional[date] = None,
+                   compare: str = "上週同期", demo_date: Optional[date] = None) -> dict:
+    as_of = as_of or end
+    ps, pe = compare_period(start, end, compare)
     base = weekly_report(conn, cfg, tenant_id, start, end)
     prev = weekly_report(conn, cfg, tenant_id, ps, pe)
     cur_w, prev_w = _period_won(conn, tenant_id, start, end), _period_won(conn, tenant_id, ps, pe)
@@ -44,6 +57,8 @@ def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Opt
         compare.append({"項目": label, "本期": a, "上期": b, "差異": a - b})
     ov = M.overview(conn, cfg, tenant_id, as_of)
     signals = M.risk_signals(conn, cfg, tenant_id, as_of)
+    from .todo_rules import rule_days
+    stale_d, stall_d = rule_days(conn, tenant_id, "stale_days"), rule_days(conn, tenant_id, "stall_days")
     names = [r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務' AND active=1"
                                              " ORDER BY name", (tenant_id,))]
     personal = []
@@ -70,7 +85,8 @@ def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Opt
     help_needed = [t for t in base["todos"] if t["事件"] in ("人工核對", "報價核准", "交辦待複核", "風險待複核")]
     return {
         "tenant": base["tenant"], "start": start.isoformat(), "end": end.isoformat(),
-        "prev": f"{ps} ～ {pe}", "cutoff": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "prev": f"{ps} ～ {pe}（{compare}）", "cutoff": taipei_now(),
+        "basis": f"展示模擬日期 {demo_date}" if demo_date else f"今天 {as_of}",
         "sections": [
             {"title": "本期與上期比較", "type": "事實", "rows": compare},
             {"title": "本月業績與目標", "type": "事實", "rows": [{
@@ -85,8 +101,9 @@ def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Opt
                  "建議": s["建議"]} for s in signals if s["嚴重度"] >= 2]},
             {"title": "個人產出", "type": "事實", "rows": personal},
             {"title": "停滯案件", "type": "事實", "rows": [
-                {"案號": s["案號"], "客戶": s["客戶"], "負責": s["負責"], "原因": s["原因"]}
-                for s in signals if s["訊號"] == "案件停滯"]},
+                {"案號": t["案號"], "客戶": t["客戶"], "負責": t["責任人"], "分級": t["事件"], "原因": t["原因"]}
+                for t in base["todos"] if t["事件"] in ("進度落後", "案件停滯")],
+             "note": f"與待辦頁同一規則：{stale_d} 天沒有進度列「進度落後」，{stall_d} 天升為「案件停滯」（風險中心只列停滯）。"},
             {"title": "客戶風險", "type": "建議", "rows": [
                 {"客戶": s["客戶"], "訊號": s["訊號"], "原因": s["原因"]}
                 for s in signals if s["訊號"] in ("重要客戶久未聯絡", "營收集中")]},
@@ -116,7 +133,10 @@ def to_html(r: dict) -> str:
     import html as H
     parts = [f"<h2>{H.escape(r['tenant'])} {'總經理精簡版' if r.get('brief') else '每週會議週報'}"
              f"（{r['start']} ～ {r['end']}）</h2>",
-             f"<p>比較期間：{H.escape(r['prev'])}　資料截止：{H.escape(r['cutoff'])}</p>"]
+             f"<p>統計期間：{r['start']} ～ {r['end']}　比較期間：{H.escape(r['prev'])}　基準：{H.escape(r.get('basis', ''))}"
+             f"　產生時間：{H.escape(r['cutoff'])}</p>"]
+    if r.get("manager_note"):
+        parts.append(f"<h3>主管批註與下週安排</h3><p>{H.escape(r['manager_note'])}</p>")
     if r.get("ai_summary"):
         parts.append(f"<h3>AI 摘要（草稿，需人確認）</h3><p>{H.escape(r['ai_summary']).replace(chr(10), '<br>')}</p>")
     for s in r["sections"]:
@@ -148,7 +168,9 @@ def to_pdf(r: dict) -> bytes:
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=28, rightMargin=28, topMargin=28, bottomMargin=28)
     story = [Paragraph(f"{r['tenant']} {'總經理精簡版' if r.get('brief') else '每週會議週報'}（{r['start']} ～ {r['end']}）", h),
-             Paragraph(f"比較期間 {r['prev']}　資料截止 {r['cutoff']}", p)]
+             Paragraph(f"統計期間 {r['start']} ～ {r['end']}　比較期間 {r['prev']}　基準 {r.get('basis', '')}　產生時間 {r['cutoff']}", p)]
+    if r.get("manager_note"):
+        story += [Paragraph("主管批註與下週安排", h), Paragraph(r["manager_note"], p)]
     if r.get("ai_summary"):
         story += [Paragraph("AI 摘要（草稿，需人確認）", h), Paragraph(r["ai_summary"].replace("\n", "<br/>"), p)]
     for s in r["sections"]:
@@ -192,6 +214,45 @@ def to_excel(r: dict) -> bytes:
     return buf.getvalue()
 
 
+def compare_versions(old: dict, new: dict) -> list[dict]:
+    """兩個週報版本的差異：新增／移除的案件、金額異動、已解除的風險、已完成的待辦。"""
+    def rows(r, title):
+        sec = next((x for x in r["sections"] if x["title"] == title), {"rows": []})
+        return sec["rows"]
+
+    out = []
+    for title, key in (("重大案件與風險", "案號"), ("待主管協助", "案號"), ("未完成交辦", "要求"), ("預估成交", "案號")):
+        a = {(x.get(key), x.get("訊號") or x.get("事件") or ""): x for x in rows(old, title)}
+        b = {(x.get(key), x.get("訊號") or x.get("事件") or ""): x for x in rows(new, title)}
+        for k in b.keys() - a.keys():
+            out.append({"區塊": title, "變化": "新增", "項目": " ".join(map(str, k)).strip()})
+        for k in a.keys() - b.keys():
+            out.append({"區塊": title, "變化": "已解除／完成" if title != "預估成交" else "移出", "項目": " ".join(map(str, k)).strip()})
+        if title == "預估成交":
+            for k in a.keys() & b.keys():
+                if a[k].get("預估") != b[k].get("預估"):
+                    out.append({"區塊": title, "變化": f"金額 {a[k].get('預估')} → {b[k].get('預估')}",
+                                "項目": " ".join(map(str, k)).strip()})
+    ca = next((x for x in old["sections"] if x["title"] == "本期與上期比較"), {"rows": []})["rows"]
+    cb = next((x for x in new["sections"] if x["title"] == "本期與上期比較"), {"rows": []})["rows"]
+    for x, y in zip(ca, cb):
+        if x["本期"] != y["本期"]:
+            out.append({"區塊": "本期數字", "變化": f"{x['本期']} → {y['本期']}", "項目": x["項目"]})
+    return out
+
+
+def set_note(conn, tenant_id: int, vid: int, note: str, actor: str, role: str) -> None:
+    """主管批註與下週安排：送交總經理前加上，記錄作者與時間。"""
+    from .cases import CaseError
+    if role not in ("業務主管", "總經理"):
+        raise CaseError("只有主管可以加批註")
+    if not conn.execute("SELECT 1 FROM weekly_reports WHERE id=? AND tenant_id=?", (vid, tenant_id)).fetchone():
+        raise CaseError("找不到這個週報版本")
+    conn.execute("UPDATE weekly_reports SET manager_note=?, note_by=?, note_at=? WHERE id=?",
+                 (note.strip()[:2000], actor, taipei_now(), vid))
+    conn.commit()
+
+
 def save_version(conn, tenant_id: int, r: dict, actor: str) -> int:
     cur = conn.execute("INSERT INTO weekly_reports (tenant_id, period_start, period_end, cutoff, data, ai_summary, created_by)"
                        " VALUES (?,?,?,?,?,?,?)", (tenant_id, r["start"], r["end"], r["cutoff"],
@@ -202,16 +263,21 @@ def save_version(conn, tenant_id: int, r: dict, actor: str) -> int:
 
 def versions(conn, tenant_id: int) -> list[dict]:
     return [dict(x) for x in conn.execute(
-        "SELECT id, period_start, period_end, cutoff, created_by, created_at, ai_summary IS NOT NULL AS has_ai"
+        "SELECT id, period_start, period_end, cutoff, created_by, created_at, ai_summary IS NOT NULL AS has_ai,"
+        " manager_note, note_by, note_at"
         " FROM weekly_reports WHERE tenant_id=? ORDER BY id DESC LIMIT 100", (tenant_id,))]
 
 
 def load_version(conn, tenant_id: int, vid: int) -> dict:
     from .cases import CaseError
-    x = conn.execute("SELECT data FROM weekly_reports WHERE id=? AND tenant_id=?", (vid, tenant_id)).fetchone()
+    x = conn.execute("SELECT data, manager_note, note_by, note_at FROM weekly_reports WHERE id=? AND tenant_id=?",
+                     (vid, tenant_id)).fetchone()
     if x is None:
         raise CaseError("找不到這個週報版本")
-    return json.loads(x["data"])
+    r = json.loads(x["data"])
+    if x["manager_note"]:
+        r["manager_note"] = f"{x['manager_note']}（{x['note_by']}，{x['note_at']}）"
+    return r
 
 
 AI_PROMPT = ("你是業務部門的會議助理。以下是一份週報的 JSON（每節有 title、type、rows）。請用繁體中文寫 250 字內的摘要給業務主管與總經理："

@@ -164,14 +164,14 @@ def test_first_contact_and_stale_rules(conn):
     r = C.find_or_create_case(conn, tid, "新客戶", "n@new.example", date(2026, 10, 1), "x")
     C.resolve_review(conn, tid, r.case_id, "主管B", owner="業務B")
     ev = {t["事件"] for t in mine(conn, tid) if t["case_id"] == r.case_id}
-    assert "首次聯絡" in ev and "案件停滯" not in ev          # 同一件事不重複提醒
+    assert "首次聯絡" in ev and "進度落後" not in ev          # 同一件事不重複提醒
     K.log_contact(conn, tid, r.case_id, "業務B", "電話", "已聯繫", "已聯絡上", contacted_at=datetime(2026, 10, 2, 9),
                   today=TODAY)
     ev = {t["事件"] for t in mine(conn, tid) if t["case_id"] == r.case_id}
-    assert "首次聯絡" not in ev and "案件停滯" in ev            # 10/2 後 7 天沒有進度
+    assert "首次聯絡" not in ev and "進度落後" in ev            # 10/2 後 7 天沒有進度
     K.log_contact(conn, tid, r.case_id, "業務B", "電話", "補記進度", "已聯絡上", contacted_at=datetime(2026, 10, 14, 9),
                   today=TODAY)
-    assert "案件停滯" not in {t["事件"] for t in mine(conn, tid) if t["case_id"] == r.case_id}
+    assert "進度落後" not in {t["事件"] for t in mine(conn, tid) if t["case_id"] == r.case_id}
 
 
 # ---------- 報價：草稿可恢復、退回定位、版本比較、客戶確認推進到簽約 ----------

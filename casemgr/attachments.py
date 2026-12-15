@@ -12,7 +12,6 @@ import io
 import re
 from datetime import date
 from pathlib import PurePosixPath
-from typing import Optional
 
 from .cases import CaseError, get_case, log_event, register_source
 

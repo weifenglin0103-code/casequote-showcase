@@ -212,7 +212,6 @@ def stage_entered(conn, case, as_of: date) -> date:
 
 def case_card(conn, cfg, tenant_id: int, case, as_of: date, todos: list[dict] | None = None) -> dict:
     """看板與主管清單用：進入階段日、停留天數、最後聯絡、缺少的必填、預計推進日、金額與成交機率（附依據）。"""
-    from .cases import field_views
     from .dashboards import case_amount
     from .deal_score import score_case
     entered = stage_entered(conn, case, as_of)
@@ -220,11 +219,13 @@ def case_card(conn, cfg, tenant_id: int, case, as_of: date, todos: list[dict] | 
     if not last:
         last = conn.execute("SELECT MAX(received_on) FROM sources WHERE case_id=? AND kind IN ('錄音逐字稿','業務筆記')",
                             (case["id"],)).fetchone()[0]
-    missing = [v.field.label for v in field_views(conn, cfg, tenant_id, case["id"])
-               if v.field.required and v.status != "已確認"]
+    from .cases import needs_breakdown
+    nb = needs_breakdown(conn, cfg, tenant_id, case["id"])
+    missing = nb["缺漏"] + nb["待確認"] + nb["衝突"]
     sc = score_case(conn, cfg, tenant_id, case["id"], as_of, todos)
     return {"進入階段": entered.isoformat(), "停留天數": (as_of - entered).days,
-            "最後聯絡": (last or "")[:10] or "尚無紀錄", "缺少必填": missing,
+            "最後聯絡": (last or "")[:10] or "尚無紀錄", "缺少必填": missing, "必填狀態": nb,
+            "必填摘要": "、".join(f"{k} {len(nb[k])}" for k in ("缺漏", "待確認", "衝突") if nb[k]) or "必填都已確認",
             "預計推進日": case["expected_advance_on"] or "", "金額": case_amount(conn, case["id"]),
             "金額依據": "最新報價含稅" if case_amount(conn, case["id"]) else "尚無報價",
             "成交機率": sc["score"], "機率依據": "；".join(sc["factors"]), "負責狀態": owner_status(case)}

@@ -8,10 +8,9 @@
 """
 from __future__ import annotations
 
-import json
 from datetime import date
 
-from .cases import LOST, STAGES, get_case, missing_items
+from .cases import LOST, STAGES, get_case
 
 BASE = {"可行性評估": 20, "提案": 35, "範圍確認": 50, "議價": 65}
 WON = STAGES[-1]
@@ -62,9 +61,13 @@ def score_case(conn, cfg, tenant_id: int, case_id: int, today: date, todos=None)
     elif stay is not None and stay > 30:
         apply(0.9, f"停留本階段 {stay} 天")
 
-    missing = sum(m["status"] == "待補" for m in missing_items(conn, cfg, tenant_id, case_id))
+    from .cases import needs_breakdown
+    nb = needs_breakdown(conn, cfg, tenant_id, case_id)
+    missing = len(nb["缺漏"])
     if missing:
-        apply(max(0.75, round(1 - missing * 0.03, 2)), f"缺 {missing} 項必填資料")
+        extra = "、".join(f"{k} {len(nb[k])} 項" for k in ("待確認", "衝突") if nb[k])
+        apply(max(0.75, round(1 - missing * 0.03, 2)), f"必填缺漏 {missing} 項（{'、'.join(nb['缺漏'])}）"
+              + (f"；另有{extra}，不扣分" if extra else ""))
 
     q = conn.execute("SELECT status FROM quotes WHERE case_id=? AND status!='作廢' ORDER BY version DESC LIMIT 1",
                      (case_id,)).fetchone()

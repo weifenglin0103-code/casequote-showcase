@@ -1,7 +1,8 @@
 """Employee portal and case management workspace."""
 import json
+import re
 import os
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -136,6 +137,12 @@ else:
                   "案件與報價": ["案件頁", "案件總覽", "登錄單筆來源", "需求確認與補件", "資料摘要", "報價試算", "核准與寄送"],
                   "追蹤": ["待辦與期限"],
                   "資料與設定": ["管理中心", "批次匯入與歸案", "歷史匯入", "設定管理"]}
+    if me["role"] == "總經理" and not st.session_state.get("gm_full_nav"):   # 精簡導覽：預設只顯示經營與核准入口
+        _ORDER = {"經營": ["經營總覽", "核准與寄送", "風險與交辦"], "團隊與財務": ["團隊", "財務收款", "主管週報"],
+                  "設定": ["管理中心"]}
+        _cur = st.session_state.get("workspace_page")
+        if _cur and not any(_cur in v for v in _ORDER.values()) and _cur in _ALL:   # 從決策卡開到其他頁時暫時加入
+            _ORDER["目前頁面"] = [_cur]
     WORKSPACE = {sec: {n: _ALL[n] for n in names} for sec, names in _ORDER.items()}
 
 GEMINI_KEY = secret("GEMINI_API_KEY")
@@ -159,6 +166,47 @@ def show_trial(fn, *args):
 
 def open_page(name):
     st.session_state["workspace_page"] = name
+
+
+def _fmt_val(v):
+    if isinstance(v, list):
+        return "、".join(map(str, v))
+    if isinstance(v, bool):
+        return "是" if v else "否"
+    return "" if v is None else str(v)
+
+
+def _field_input(f, default, key):
+    """依欄位型別給輸入元件：日期、數字、是否、選項、複選、文字；不需要輸入 JSON。"""
+    label = "確認值" + (f"（{f.unit}）" if f.unit else "")
+    if f.type == "date":
+        try:
+            d0 = date.fromisoformat(str(default)) if default else None
+        except ValueError:
+            d0 = None
+        d = st.date_input(label, value=d0, key=key)
+        return d.isoformat() if d else None
+    if f.type == "number":
+        try:
+            n0 = float(default) if default not in (None, "") else None
+        except (TypeError, ValueError):
+            n0 = None
+        n = st.number_input(label, value=n0, key=key, step=1.0)
+        return None if n is None else (int(n) if float(n).is_integer() else n)
+    if f.type == "bool":
+        opts = ["是", "否"]
+        r = st.radio(label, opts, index=None if default is None else (0 if default else 1), key=key, horizontal=True)
+        return None if r is None else r == "是"
+    if f.type == "enum" and f.options and not f.options_pending:
+        idx = list(f.options).index(default) if default in f.options else None
+        return st.selectbox(label, list(f.options), index=idx, key=key)
+    if f.type == "multi" and f.options and not f.options_pending:
+        dv = [x for x in (default or []) if x in f.options] if isinstance(default, list) else []
+        return st.multiselect(label, list(f.options), default=dv, key=key)
+    if f.type == "multi" or isinstance(default, list):
+        t = st.text_input(label + "（多個值用「、」分開）", value=_fmt_val(default), key=key)
+        return [x.strip() for x in re.split(r"[、，,]", t) if x.strip()]
+    return st.text_input(label, value=_fmt_val(default), key=key)
 
 
 def keep(key, default=""):
@@ -244,6 +292,8 @@ with st.sidebar:
                       help=f"{n_mine} 份報價等候你簽核" if label != name else None)
     if DEMO_DATE:
         st.warning(f"展示模擬日期：{WORK_TODAY:%Y-%m-%d}　\n實際今天 {WD.real_today():%Y-%m-%d}", icon=":material/event:")
+    if me["role"] == "總經理":
+        st.toggle("顯示完整功能", key="gm_full_nav", help="預設只顯示經營、核准、風險、團隊、財務與週報入口")
     with st.expander("工作環境"):
         today = st.date_input("工作基準日", value=WORK_TODAY, key="work_day",
                               help=("展示版使用模擬日期；正式版依公司時區（" + WD.tz_name() + "）取今天。"
@@ -341,8 +391,11 @@ if page in dashboard_pages.PAGES:
 
 # ---------- 管理頁 ----------
 if page in MP.PAGES:
-    {"經營總覽": MP.overview_page, "風險與交辦": MP.risks_page, "團隊": MP.team_page, "財務收款": MP.finance_page,
-     "管理中心": MP.admin_center}[page](conn, CFG, TID, me, today)
+    if page == "經營總覽":
+        MP.overview_page(conn, CFG, TID, me, today, GEMINI_KEY, GEMINI_MODEL)
+    else:
+        {"風險與交辦": MP.risks_page, "團隊": MP.team_page, "財務收款": MP.finance_page,
+         "管理中心": MP.admin_center}[page](conn, CFG, TID, me, today)
     st.stop()
 
 # ---------- 案件頁 ----------
@@ -668,6 +721,32 @@ elif page == "需求確認與補件":
                     bar.empty()
                     st.error(str(e))
     views = C.field_views(conn, CFG, TID, case["id"])
+    # 需求進度摘要：各狀態數量加總等於欄位數，可篩選
+    _cnt = {s_: sum(v.status == s_ for v in views) for s_ in ("已確認", "建議值", "衝突", "缺漏")}
+    st.caption(f"共 {len(views)} 欄：已確認 {_cnt['已確認']}、待確認（建議值）{_cnt['建議值']}、衝突 {_cnt['衝突']}、缺漏 {_cnt['缺漏']}"
+               f"｜必填優先、衝突與缺漏排前面")
+    _flt = st.segmented_control("顯示", ["必填未確認", "全部", "已確認", "建議值", "衝突", "缺漏"],
+                                default="必填未確認", key=f"rqf_{case['id']}") or "全部"
+    _sugg = [v for v in views if v.status == "建議值"]
+    if _sugg and not RO:
+        with st.expander(f"批次確認建議值 · {len(_sugg)}", icon=":material/done_all:"):
+            st.caption("只會確認勾選的欄位，採用表中的建議值；沒勾的保留原狀。衝突與缺漏請逐欄處理。")
+            _pick = st.multiselect("已向客戶核對、可直接確認的欄位", [v.field.code for v in _sugg],
+                                   format_func=lambda c_: next(f"{v.field.label}：{_fmt_val(v.suggested)}" for v in _sugg
+                                                               if v.field.code == c_), key=f"bat_{case['id']}")
+            if st.button("確認勾選的欄位", key=f"batb_{case['id']}", type="primary", disabled=not _pick):
+                try:
+                    n_ = C.confirm_many(conn, CFG, TID, case["id"], _pick, ACTOR)
+                    st.success(f"已確認 {n_} 個欄位")
+                    st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
+    _order = {"衝突": 0, "缺漏": 1, "建議值": 2, "已確認": 3}
+    views = sorted(views, key=lambda v: (not v.field.required, _order[v.status]))
+    if _flt == "必填未確認":
+        views = [v for v in views if v.field.required and v.status != "已確認"] or views
+    elif _flt != "全部":
+        views = [v for v in views if v.status == _flt]
     for v in views:
         f = v.field
         badge = {"已確認": "✅", "建議值": "🟡", "衝突": "🔴", "缺漏": "⚪"}[v.status]
@@ -685,16 +764,16 @@ elif page == "需求確認與補件":
             if RO:
                 continue
             default = v.confirmed if v.status == "已確認" else v.suggested
-            raw = st.text_input("確認值（JSON 或文字）", key=f"cv_{case['id']}_{f.code}",
-                                **keep(f"cv_{case['id']}_{f.code}", "" if default is None else json.dumps(default, ensure_ascii=False)))
+            val = _field_input(f, default, f"cv_{case['id']}_{f.code}")
             reason = st.text_input("採用理由", key=f"cr_{case['id']}_{f.code}", **keep(f"cr_{case['id']}_{f.code}"))
-            if st.button("確認此欄位", key=f"cb_{f.code}"):
+            _b1, _b2 = st.columns(2)
+            if v.status == "已確認" and _b2.button("復原上一版", key=f"cu_{f.code}", help="撤回最新一次確認，回到前一版"):
                 try:
-                    val = json.loads(raw)
-                except json.JSONDecodeError:
-                    val = raw
-                if f.type == "text" or f.type == "email" or f.type == "date" or f.type == "enum":
-                    val = str(val)
+                    C.undo_confirm(conn, CFG, TID, case["id"], f.code, ACTOR)
+                    st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
+            if _b1.button("確認此欄位", key=f"cb_{f.code}"):
                 try:
                     C.confirm_field(conn, CFG, TID, case["id"], f.code, val, ACTOR, reason, v.suggested_candidate_id)
                     st.rerun()
@@ -1086,7 +1165,26 @@ elif page == "報價試算":
                 except C.CaseError as e:
                     st.error(str(e))
     except PricingError as e:
-        st.warning(f"試算被阻擋：{e}")
+        # 報價錯誤引導：說明哪裡擋住、照順序修正，並列出目前的計價項目與未稅總額
+        _rows_now = [{"代碼": str(r["代碼"]), "項目": str(r["項目"]), "金額": int(r["金額"] or 0)}
+                     for _, r in items.iterrows()] if "items" in dir() else []
+        st.error(f"無法試算：{e}", icon=":material/block:")
+        _tot = sum(r["金額"] for r in _rows_now)
+        st.markdown("**請依序修正**")
+        _steps = []
+        if not _rows_now or _tot <= 0:
+            _steps.append("1. 按上方「依已確認需求帶入計價項目」，或在計價表填入各項成本金額（目前成本合計 0）")
+        if C.needs_breakdown(conn, CFG, TID, case["id"])["缺漏"]:
+            _steps.append(f"{len(_steps) + 1}. 需求還有缺漏（{'、'.join(C.needs_breakdown(conn, CFG, TID, case['id'])['缺漏'])}），"
+                          "公式會算出 0；先到「需求確認與補件」補齊")
+        if "人工" in str(e) or "未稅報價" in str(e):
+            _steps.append(f"{len(_steps) + 1}. 若有填「人工改價」，請改成正數或清空")
+        _steps.append(f"{len(_steps) + 1}. 修正後畫面會自動重算；只有阻擋原因才會停止建立版本，提醒不會")
+        st.markdown("\n".join(_steps))
+        if _rows_now:
+            st.dataframe(pd.DataFrame(_rows_now), width="stretch", hide_index=True)
+            st.caption(f"目前成本合計 {_tot:,} 元")
+        st.button("前往需求確認與補件", key="qt_go_rq", on_click=open_page, args=("需求確認與補件",))
     qs = conn.execute("SELECT version, quote_date, price_ex_tax, total_incl_tax, margin, required_roles, status"
                       " FROM quotes WHERE case_id=? ORDER BY version DESC", (case["id"],)).fetchall()
     if qs:
@@ -1540,6 +1638,27 @@ elif page == "待辦與期限":
     st.caption(f"顯示 {len(rows)} 筆，共 {len(todo)} 筆（等待回覆 {sm[TD.WAITING]} 筆另計）")
     TU.scroll_target()
     view = st.segmented_control("檢視", ["依案件", "表格"], default="依案件", key="todo_view") or "依案件"
+    if flt == "無期限" and not IS_SALES and rows:
+        with st.expander("批次設定處理期限（主管）", icon=":material/event_available:"):
+            _open = [t for t in rows if not TD.intentionally_open(t)]
+            st.caption("勾選要設期限的事項；確定不需要期限的，可記錄原因，之後批次設定會自動排除。")
+            _sel = st.multiselect("事項", _open, format_func=lambda t: f"{t['案號']} {t['客戶']}｜{t['事件']}",
+                                  key="due_sel")
+            _d1, _d2 = st.columns(2)
+            _due = _d1.date_input("處理期限", value=today + timedelta(days=3), min_value=today, key="due_day")
+            if _d1.button("設定期限", type="primary", disabled=not _sel):
+                try:
+                    TD.set_due(conn, TID, [(t["case_id"], t["事件"]) for t in _sel], ACTOR, me["role"], _due)
+                    st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
+            _why = _d2.text_input("刻意不設期限的原因", key="due_why")
+            if _d2.button("記錄不設期限", disabled=not _sel):
+                try:
+                    TD.set_due(conn, TID, [(t["case_id"], t["事件"]) for t in _sel], ACTOR, me["role"], None, _why)
+                    st.rerun()
+                except C.CaseError as e:
+                    st.error(str(e))
     if flt == TD.WAITING:
         if rows:
             TU.todo_table(rows)

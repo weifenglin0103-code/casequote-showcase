@@ -99,6 +99,21 @@ def _workbench(conn, cfg, tid, me, today):
         TU.priority_list(conn, tid, name, groups, today, "wb", "工作台", limit=6)
         if len(groups) > 6:
             st.button(f"查看全部 {len(groups)} 件", on_click=TU.open_filter, args=("全部",), type="tertiary")
+        from . import insights as IN
+        from .runtime import secret
+        with st.expander("今日摘要", icon=":material/wb_sunny:"):
+            its = IN.daily_items(todos)
+            gk = secret("GEMINI_API_KEY")
+            if st.button("產生今日摘要" + ("（AI）" if gk else ""), key="daily_sum"):
+                try:
+                    st.session_state["daily_sum_txt"] = IN.daily_summary(its, gk or "", secret("GEMINI_MODEL") or "gemini-3.8-flash")
+                except Exception as e:  # noqa: BLE001
+                    st.session_state["daily_sum_txt"] = IN.daily_summary(its) + f"\n（AI 失敗：{type(e).__name__}，改用規則清單）"
+            if st.session_state.get("daily_sum_txt"):
+                st.text(st.session_state["daily_sum_txt"])
+            for x in its:
+                st.button(f"{x['案號']} {x['事件']}（{x['期限'] or '未設'}）", key=f"ds_{x['case_id']}_{x['事件']}",
+                          type="tertiary", on_click=TU.open_case, args=(x["case_id"], "總覽", "工作台"))
         st.subheader("常用操作")
         TU.quick_actions("wb")
         from . import digests as DG
@@ -117,7 +132,7 @@ def _workbench(conn, cfg, tid, me, today):
     _metrics(k, role)
     st.caption("點數字查看清單；可疑來信查核、人工核對都計入期限分類（未設期限的列「無期限」），等待回覆另計。")
     TU.summary_bar(k["分類"], "wbm")
-    MP.decisions(conn, cfg, tid, me, today, "wb", limit=6)
+    MP.decisions(conn, cfg, tid, me, today, "wb", limit=6, back="工作台")
     left, right = st.columns([3, 2])
     with left:
         st.subheader("待我處理")
@@ -201,7 +216,7 @@ def _board(conn, cfg, tid, me, today):
                 st.caption(f"{safe_text(c['負責人'])}" + (f"｜下次聯絡 {c['下次跟進']}" if c["下次跟進"] else ""))
                 cd = TM.case_card(conn, cfg, tid, crow[c["id"]], today)
                 st.caption(f"停留 {cd['停留天數']} 天（{cd['進入階段']} 起）｜最後聯絡 {cd['最後聯絡']}"
-                           + (f"｜缺 {len(cd['缺少必填'])} 項必填" if cd["缺少必填"] else "")
+                           + f"｜必填：{cd['必填摘要']}"
                            + (f"｜預計推進 {cd['預計推進日']}" if cd["預計推進日"] else "")
                            + (f"｜{cd['負責狀態']}負責人" if cd["負責狀態"] != "正式" else ""))
                 if cd["金額"]:
