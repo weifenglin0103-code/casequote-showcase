@@ -5,8 +5,9 @@ from pathlib import Path
 from casemgr.autoassign import safe_text
 
 ROOT = Path(__file__).resolve().parents[1] / "casemgr"
-# 已檢查過的位置：靜態樣式、page_heading（html.escape）、摘要標題與加購品項（safe_text）
-REVIEWED = {("login_page.py", 2), ("ui.py", 2), ("workspace.py", 3)}
+# 已檢查過的位置：靜態樣式、page_heading（html.escape）、摘要標題與加購品項（safe_text）；
+# workhub_ui.py 三處皆為固定的 CSS（固定表頭、投影模式）與留白，不含任何使用者資料
+REVIEWED = {("login_page.py", 2), ("ui.py", 2), ("workspace.py", 3), ("workhub_ui.py", 3)}
 
 
 def test_raw_html_sites_are_reviewed():

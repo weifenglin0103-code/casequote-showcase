@@ -571,6 +571,17 @@ CREATE TABLE IF NOT EXISTS user_prefs (
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (tenant_id, user_name, key)
 );
+-- 每日預測快照（G7-18）：同一批案件的預測與日後結果對照
+CREATE TABLE IF NOT EXISTS forecast_snapshots (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    as_of TEXT NOT NULL,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    amount INTEGER NOT NULL,
+    probability INTEGER NOT NULL,
+    expected INTEGER NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS login_attempts (
     id INTEGER PRIMARY KEY,
     username TEXT NOT NULL,

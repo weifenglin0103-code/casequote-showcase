@@ -71,7 +71,9 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
         nb = needs_breakdown(conn, cfg, tid, cid)
         budget = next((v.confirmed if v.status == "已確認" else v.suggested for v in field_views(conn, cfg, tid, cid)
                        if v.field.code in ("budget", "budget_ex_tax")), None)
+        from .workhub import case_header as _ch       # 固定摘要加入報價版本（S7-13）
         h1.caption(f"{safe_text(case['case_no'])}｜階段 **{case['stage']}**｜負責 {safe_text(TU.owner_label(conn, cid))}"
+                   f"｜報價 {_ch(conn, tid, cid, todos)['報價版本']}"
                    + ("" if can_edit else "｜唯讀（非負責業務）"))
         h1.caption(f"預算 {budget_text(budget, case)}｜下次聯絡 {case['next_followup_on'] or '未排定'}"
                    f"｜待辦：我的 {cnt['我的']}、主管 {cnt['主管']}" + (f"、其他 {cnt['其他']}" if cnt["其他"] else "")
@@ -217,7 +219,16 @@ def _comms(conn, cfg, tid, case, today, actor, can_edit, gemini_key, gemini_mode
                     st.rerun()
     st.markdown("**記錄這次聯絡**")
     TU.contact_form(conn, cfg, tid, case["id"], actor, today, "cf", can_edit, gemini_key, gemini_model)
+    from . import workhub_ui as WU
+    me_ = {"name": actor}
+    with st.expander("AI 溝通摘要（需求變更、客戶疑慮、承諾、下次聯絡）", icon=":material/auto_awesome:"):   # S7-19
+        WU.comms_ai(conn, tid, me_, case["id"], can_edit)
     tl = K.timeline(conn, case["id"])        # 溝通時間軸（S3-11）
+    scope = st.segmented_control("時間軸範圍", ["本案", "同客戶所有案件"], default="本案", key=f"tl_scope_{case['id']}")
+    if scope == "同客戶所有案件":            # 客戶互動時間軸（S7-14）
+        st.markdown("**客戶互動時間軸**（電話、郵件、會議、來信、報價、補件與附件合併）")
+        WU.timeline(conn, tid, case["id"])
+        return
     st.markdown(f"**溝通時間軸**（{len(tl)}，電話、郵件、附件與交辦回報依時間排序）")
     if tl:
         st.dataframe(pd.DataFrame(tl), width="stretch", hide_index=True)
@@ -242,6 +253,9 @@ def _quotes(conn, cfg, tid, case, today, actor, can_edit):
                                 "報價日": q["quote_date"], "未稅": q["price_ex_tax"], "含稅": q["total_incl_tax"],
                                 "寄出": q["sent_on"] or "", "客戶回應": q["customer_decision"] or "",
                                 "建立": q["created_by"]} for q in vers]), width="stretch", hide_index=True)
+    with st.expander("報價簽核時間軸（送審、退回、改價、加簽、核准）"):     # G7-16
+        from . import workhub_ui as WU
+        WU.approval_timeline(conn, tid, case["id"])
     with st.expander("查看舊版內容"):
         pick = st.selectbox("版本", vers, format_func=lambda q: f"v{q['version']}｜{q['status']}", key="qv_pick")
         st.dataframe(pd.DataFrame([{"品項": i["label"], "說明": i.get("desc", ""), "金額": i["amount"]}

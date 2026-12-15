@@ -1136,8 +1136,10 @@ elif page == "報價試算":
     if st.session_state.get(seed_key + "_derived"):
         st.caption("衍生值：" + "、".join(f"{k}={v}" for k, v in st.session_state[seed_key + "_derived"].items()))
     seed = st.session_state.get(seed_key, pd.DataFrame([{"代碼": "item1", "項目": "", "金額": 0}]))
-    items = st.data_editor(seed, num_rows="dynamic", use_container_width=True, key=f"items_{case['id']}_{st.session_state.get(seed_key + '_v', 0)}")
-    st.caption("自動帶入的金額可以手動修改；任何修改都會在建立報價版本時保存，並需重新核准。")
+    _ql, _qr = st.columns([3, 2])      # 雙欄報價（S7-15）：左編輯品項、右固定摘要；窄螢幕自動上下排列
+    with _ql:
+        items = st.data_editor(seed, num_rows="dynamic", use_container_width=True, key=f"items_{case['id']}_{st.session_state.get(seed_key + '_v', 0)}")
+        st.caption("自動帶入的金額可以手動修改；任何修改都會在建立報價版本時保存，並需重新核准。")
     picks = {}
     if ind.addons:
         with st.expander(f"加購品項（{len(ind.addons)} 項，依產業設定「加購品項」分頁）", expanded=False):
@@ -1158,6 +1160,9 @@ elif page == "報價試算":
         extra, extra_notes = addon_items(ind, picks)
         q = calculate_quote([(r["代碼"], r["項目"], r["金額"]) for _, r in items.iterrows()] + extra,
                             ind.mgmt_fee_rate, ind.target_margin, ind.min_margin, CFG.common.tax_rate, manual or None)
+        with _qr:
+            from casemgr import workhub_ui as _WU
+            _WU.quote_summary(q, budget)
         m = st.columns(6)
         for col, (k, v) in zip(m, [("成本", q.cost), ("管理費", q.mgmt_fee), ("未稅建議", q.suggested_ex_tax),
                                    ("未稅底價", q.floor_ex_tax), ("採用未稅", q.price_ex_tax), ("含稅總價", q.total_incl_tax)]):
@@ -1352,6 +1357,9 @@ elif page == "核准與寄送":
         if hist:
             with st.expander(f"歷史簽核與退件原因 · {len(hist)}"):
                 st.dataframe(pd.DataFrame(hist), width="stretch", hide_index=True)
+        if st.toggle("簽核時間軸（各版送審、退回、改價、加簽、核准）", key=f"atl_{q['id']}"):     # G7-16
+            from casemgr import workhub_ui as _WU
+            _WU.approval_timeline(conn, TID, q["case_id"])
 
     st.caption(f"以 {me['name']}／{me['role']} 身分操作。核准只認登入者在人員名單中的在職角色，且不可核准自己建立的報價。")
     mine = {p["id"] for p in pending_for(conn, TID, me["name"])}

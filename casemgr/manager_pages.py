@@ -332,8 +332,20 @@ def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
 
 def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model: str = ""):
     from . import insights as IN
+    from . import workhub as W
+    from . import workhub_ui as WU
     scope_caption(me, None)
-    meeting = st.toggle("經營例會模式", key="ov_meeting", help="放大管理指標、隱藏操作按鈕，會後追蹤清單保留在下方")  # G3-19
+    try:                     # 每日預測快照，日後對照預測偏差（G7-18）；失敗不影響畫面
+        W.snapshot_forecast(conn, cfg, tid, today)
+    except Exception:  # noqa: BLE001
+        pass
+    is_gm = me["role"] == "總經理"
+    m1, m2 = st.columns(2)
+    meeting = m1.toggle("經營例會模式", key="ov_meeting", help="放大管理指標、隱藏操作按鈕，會後追蹤清單保留在下方")  # G3-19
+    project = m2.toggle("投影模式", key="ov_project", help="隱藏側欄與非會議功能，放大主要數值並全螢幕呈現圖表")   # G7-17
+    if project:
+        WU.projection(conn, cfg, tid, me, today)
+        return
     if meeting:
         ov = M.overview(conn, cfg, tid, today)
         fs = M.forecast_state(ov["預估成交"])
@@ -345,74 +357,96 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
                     f"風險訊號 {len(M.risk_signals(conn, cfg, tid, today))} 筆")
         _decision_tracking(conn, tid, me, today)
         return
-    decisions(conn, cfg, tid, me, today, "ov")
-    st.subheader("業績與獲利")
-    kpi_panel(conn, cfg, tid, me, today)
-    _forecast_panels(conn, cfg, tid, me, today)
-    st.subheader("經營健康度")
-    h = IN.health(conn, cfg, tid, today)
-    st.caption(("綜合 " + str(h["綜合"]) + " 分｜" if h["綜合"] is not None else "") + h["說明"])
-    st.dataframe(pd.DataFrame(h["構面"]), width="stretch", hide_index=True)
-    fixes = {"業績進度": ("設定本月目標", "管理中心"), "毛利": ("補齊報價與成本", "報價試算"),
-             "回款": ("建立收款排程", "財務收款"), "預測可靠度": ("為進行中案件建立報價", "報價試算")}
-    gaps = [d for d in h["構面"] if d["狀態"] == "資料不足" and d["構面"] in fixes]
-    if gaps:      # 缺漏明細與修正入口（G3-08）
-        st.caption("無法給綜合分數，缺少：" + "；".join(f"{d['構面']}（{d['依據']}）" for d in gaps))
-        with st.container(horizontal=True):
-            for d in gaps:
-                label, page = fixes[d["構面"]]
-                st.button(label, key=f"hfix_{d['構面']}", on_click=lambda p=page: st.session_state.update(workspace_page=p))
-    st.subheader("未來 7／30／90 天")
-    st.caption("成交預測只計有預計成交日且有報價的案件（金額 × 成交機率）；收款為到期未收款項。"
-               "無法估算時寫明缺少的資料，不以 0 元表示。")
-    st.dataframe(pd.DataFrame(IN.forecast(conn, cfg, tid, today)), width="stretch", hide_index=True)
-    with st.expander("情境比較（保守／基準／樂觀）"):        # G3-17、G7-07
-        from . import datascope as DS
-        sus = [r["id"] for r in DS.listing(conn, tid) if r["狀態"].startswith("疑似")]
-        exp = M.expected_won(conn, cfg, tid, today)
-        excl = None
-        if sus:
-            with DS.scenario(out_ids=sus):
-                excl = M.expected_won(conn, cfg, tid, today)
-        sc = M.scenarios(exp, excl)
-        fmt = lambda v: money(v) if v is not None else "無法估算"  # noqa: E731
-        st.dataframe(pd.DataFrame([{**r, "預估": fmt(r["預估"]),
-                                    **({"排除疑似案後": fmt(r["排除疑似案後"])} if "排除疑似案後" in r else {})}
-                                   for r in sc]), width="stretch", hide_index=True)
-        if sus:
-            st.caption(f"有 {len(sus)} 件疑似測試案尚待分類，兩個版本並列；分類確認前請一起看。")
-    dq = M.data_quality(conn, cfg, tid, today)
-    with st.expander(f"資料可信度 · {len(dq)} 件缺資料"):     # G3-15
-        st.caption("缺報價、成本、正式負責人、下次跟進或收款排程的案件；補齊後預測與毛利才可信。")
-        for i, r in enumerate(dq):
-            a, b = st.columns([5, 1], vertical_alignment="center")
-            a.caption(f"{safe_text(r['案號'])} {safe_text(r['客戶'])}：缺 {r['缺少']}")
-            b.button("開啟", key=f"dq_{i}", on_click=TU.open_case, args=(r["case_id"], "總覽", "經營總覽"))
-    _decision_tracking(conn, tid, me, today)
-    with st.expander("客戶流失風險與獲利"):
-        st.caption("風險依成交機率低於 30% 或有逾期待辦；獲利只計有成本資料的成交案件，供主管覆核。")
-        st.dataframe(pd.DataFrame(IN.customers(conn, cfg, tid, today)), width="stretch", hide_index=True)
-    if gemini_key:
-        if st.button("AI 經營建議", icon=":material/auto_awesome:"):
-            try:
-                with st.spinner("產生中…"):
-                    st.session_state["ov_ai"] = IN.ai_business(conn, cfg, tid, today, gemini_key, gemini_model)
-            except Exception as e:  # noqa: BLE001
-                st.error(f"AI 經營建議失敗：{type(e).__name__}")
-        if st.session_state.get("ov_ai"):
-            with st.container(border=True):
-                st.markdown("**AI 經營建議（草稿：事實／推估／建議，數字都來自上方表格；不會執行任何動作）**")
-                st.text(st.session_state["ov_ai"])
-    st.subheader("團隊負荷")
-    st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
-    _todo_reconcile(conn, cfg, tid, today, "ov_rc")
-    if me["role"] == "總經理":          # 預測可靠度、商機流失、決策成效（G4-18～20）
+
+    def _health():
+        st.subheader("經營健康度")
+        h = IN.health(conn, cfg, tid, today)
+        st.caption(("綜合 " + str(h["綜合"]) + " 分｜" if h["綜合"] is not None else "") + h["說明"])
+        st.dataframe(pd.DataFrame(h["構面"]), width="stretch", hide_index=True)
+        fixes = {"業績進度": ("設定本月目標", "管理中心"), "毛利": ("補齊報價與成本", "報價試算"),
+                 "回款": ("建立收款排程", "財務收款"), "預測可靠度": ("為進行中案件建立報價", "報價試算")}
+        gaps = [d for d in h["構面"] if d["狀態"] == "資料不足" and d["構面"] in fixes]
+        if gaps:      # 缺漏明細與修正入口（G3-08）
+            st.caption("無法給綜合分數，缺少：" + "；".join(f"{d['構面']}（{d['依據']}）" for d in gaps))
+            with st.container(horizontal=True):
+                for d in gaps:
+                    label, page = fixes[d["構面"]]
+                    st.button(label, key=f"hfix_{d['構面']}", on_click=lambda p=page: st.session_state.update(workspace_page=p))
+
+    def _future():
+        st.subheader("未來 7／30／90 天")
+        st.caption("成交預測只計有預計成交日且有報價的案件（金額 × 成交機率）；收款為到期未收款項。"
+                   "無法估算時寫明缺少的資料，不以 0 元表示。")
+        st.dataframe(pd.DataFrame(IN.forecast(conn, cfg, tid, today)), width="stretch", hide_index=True)
+        with st.expander("情境比較（保守／基準／樂觀）"):        # G3-17、G7-07、G7-12
+            WU.scenario_chart(conn, cfg, tid, today)
+
+    def _quality():
+        st.subheader("資料完整度")                                # G7-13
+        WU.completeness(conn, cfg, tid, today)
+        dq = M.data_quality(conn, cfg, tid, today)
+        with st.expander(f"資料可信度 · {len(dq)} 件缺資料"):     # G3-15
+            st.caption("缺報價、成本、正式負責人、下次跟進或收款排程的案件；補齊後預測與毛利才可信。")
+            for i, r in enumerate(dq):
+                a_, b_ = st.columns([5, 1], vertical_alignment="center")
+                a_.caption(f"{safe_text(r['案號'])} {safe_text(r['客戶'])}：缺 {r['缺少']}")
+                b_.button("開啟", key=f"dq_{i}", on_click=TU.open_case, args=(r["case_id"], "總覽", "經營總覽"))
+
+    def _customers():
+        with st.expander("客戶流失風險與獲利"):
+            st.caption("風險依成交機率低於 30% 或有逾期待辦；獲利只計有成本資料的成交案件，供主管覆核。")
+            st.dataframe(pd.DataFrame(IN.customers(conn, cfg, tid, today)), width="stretch", hide_index=True)
+        if gemini_key:
+            if st.button("AI 經營建議", icon=":material/auto_awesome:"):
+                try:
+                    with st.spinner("產生中…"):
+                        st.session_state["ov_ai"] = IN.ai_business(conn, cfg, tid, today, gemini_key, gemini_model)
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"AI 經營建議失敗：{type(e).__name__}")
+            if st.session_state.get("ov_ai"):
+                with st.container(border=True):
+                    st.markdown("**AI 經營建議（草稿：事實／推估／建議，數字都來自上方表格；不會執行任何動作）**")
+                    st.text(st.session_state["ov_ai"])
+
+    def _team():
+        st.subheader("團隊負荷")
+        st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
+        _todo_reconcile(conn, cfg, tid, today, "ov_rc")
+
+    def _board():
+        st.subheader("高價值商機看板")                           # M7-15
+        WU.opportunity_board(conn, cfg, tid, today)
+
+    def _ai_gm():
         from . import ai_insights as AIN
         from . import ai_ui
-        ai_ui.panel(conn, tid, me["name"], "ai_gm", [
+        ai_ui.panel(conn, tid, me["name"], "ai_gm", [            # G4-18～20、G7-18～20
             ("預測可靠度", lambda: AIN.forecast_facts(conn, cfg, tid, today)),
+            ("預測偏差", lambda: W.bias_facts(conn, tid, today)),
+            ("風險預警", lambda: W.risk_facts(conn, cfg, tid, today)),
             ("商機流失", lambda: AIN.lost_facts(conn, tid, today)),
-            ("決策成效", lambda: AIN.decision_facts(conn, tid, today))], title="AI 經營分析")
+            ("決策成效", lambda: W.decision_effect_facts(conn, cfg, tid, today))], title="AI 經營分析")
+
+    def _mgr_table():
+        st.subheader("主管責任表")                                # G7-14
+        WU.manager_table(conn, tid, today)
+
+    def _anomaly():
+        st.subheader("重大異常面板")                              # G7-15
+        WU.anomaly_panel(conn, cfg, tid, me, today)
+
+    sections = {"需要決策": lambda: decisions(conn, cfg, tid, me, today, "ov"),
+                "業績與獲利": lambda: (st.subheader("業績與獲利"), kpi_panel(conn, cfg, tid, me, today),
+                                    _forecast_panels(conn, cfg, tid, me, today)),
+                "經營健康度": _health, "未來預測與情境": _future, "資料完整度": _quality}
+    if is_gm:
+        sections.update({"重大異常面板": _anomaly, "主管責任表": _mgr_table})
+    sections.update({"決策追蹤": lambda: _decision_tracking(conn, tid, me, today), "客戶與 AI 建議": _customers,
+                     "高價值商機看板": _board, "團隊負荷": _team})
+    if is_gm:
+        sections["AI 經營分析"] = _ai_gm
+    # 個人化儀表板（M7-17、G7-11）：每位登入者各自的區塊順序與顯示，可還原預設
+    WU.render_sections(conn, tid, me["name"], "layout_overview", sections)
 
 
 # ---------- 風險與交辦 ----------
@@ -529,6 +563,11 @@ def assignment_list(conn, tid, me, today, rows, key, can_review: bool, can_repor
 
 def risks_page(conn, cfg, tid, me, today):
     TU.flash()
+    from . import workhub_ui as WU
+    WU.shortcut_bar(conn, cfg, tid, me, today, "rk_sc")         # 主管快捷列（M7-16）
+    st.subheader("決策中心")                                    # M7-11
+    st.caption("待核准、重大異常、待複核、待分派集中在這裡；同案多事項合併，每項原因都保留。「交辦」在側邊視窗開啟，關閉後列表位置不變。")
+    WU.decision_center(conn, cfg, tid, me, today, "rk_dc")
     sig = M.risk_signals(conn, cfg, tid, today)
     st.subheader(f"風險訊號 · {len(sig)}")
     st.caption("規則：14 天未更新、大額報價 7 天內失效、重要客戶 14 天未聯絡、未分派或負責人待核對、成本缺漏、"
@@ -575,9 +614,18 @@ def risks_page(conn, cfg, tid, me, today):
 def team_page(conn, cfg, tid, me, today):
     from . import ai_insights as AIN
     from . import ai_ui
-    ai_ui.panel(conn, tid, me["name"], "ai_team", [("團隊摘要", lambda: AIN.team_facts(conn, cfg, tid, today))],
-                title="AI 團隊摘要")
+    from . import workhub as W
+    from . import workhub_ui as WU
+    ai_ui.panel(conn, tid, me["name"], "ai_team", [("團隊摘要", lambda: AIN.team_facts(conn, cfg, tid, today)),
+                                                   ("團隊報告", lambda: W.team_report_facts(conn, cfg, tid, today))],
+                title="AI 團隊摘要與報告")                       # M7-20
     TU.flash()
+    st.subheader("待辦責任分布")                                 # M7-13
+    WU.responsibility_chart(conn, cfg, tid, today, "tm_rsp")
+    st.subheader("工作負荷熱力圖")                               # M7-14
+    WU.heatmap(conn, cfg, tid, today, "tm_hm")
+    with st.expander("AI 分派建議（成交經驗、同客戶經驗、工作量、逾期）", icon=":material/auto_awesome:"):   # M7-18
+        WU.assign_ai(conn, cfg, tid, me, today, "tm_aai")
     months = st.segmented_control("比較期間", [3, 6, 12], default=3, format_func=lambda m: f"近 {m} 個月",
                                   key="team_months") or 3
     st.subheader("團隊比較")

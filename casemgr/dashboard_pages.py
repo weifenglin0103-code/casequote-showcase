@@ -76,54 +76,96 @@ def _workbench(conn, cfg, tid, me, today):
     urgent = [t for t in todos if t["分類"] in ("逾期", "今日") or t["狀態"] in ("待處理", "待查核")]
 
     if is_sales:
-        from . import supervision as SV
-        rems = SV.open_reminders(conn, tid, name)
-        if rems:
-            st.subheader("主管提醒")
-            for r in rems:
-                with st.container(border=True):
-                    st.markdown(f"**{safe_text(r['case_no'])}　{safe_text(r['company_name'])}**")
-                    st.text(r["message"])
-                    c1, c2 = st.columns([4, 1], vertical_alignment="center")
-                    c1.caption(f"{r['sent_by']}・{r['sent_at'][:16]} UTC")
-                    if c2.button("已讀", key=f"ack_{r['id']}", type="primary"):
-                        SV.acknowledge(conn, tid, r["id"], name)
-                        st.rerun()
-        st.caption(":blue-badge[統計範圍] 你負責的案件（含代理期間）")
-        st.subheader("工作摘要")
-        st.caption(f"基準日 {today:%Y-%m-%d}｜點數字查看清單；等待回覆另外計算，不和期限分類重複")
-        TU.summary_bar(k["分類"], "wb")
-        st.subheader("優先待辦")
-        groups = TD.by_case(todos)
-        st.caption("同一案件的待辦合併顯示；主按鈕指向該先做的一項（需求確認優先於報價）。")
-        TU.priority_list(conn, tid, name, groups, today, "wb", "工作台", limit=6)
-        if len(groups) > 6:
-            st.button(f"查看全部 {len(groups)} 件", on_click=TU.open_filter, args=("全部",), type="tertiary")
-        from . import insights as IN
-        from .runtime import secret
-        with st.expander("今日摘要", icon=":material/wb_sunny:"):
-            its = IN.daily_items(todos)
-            gk = secret("GEMINI_API_KEY")
-            if st.button("產生今日摘要" + ("（AI）" if gk else ""), key="daily_sum"):
-                try:
-                    st.session_state["daily_sum_txt"] = IN.daily_summary(its, gk or "", secret("GEMINI_MODEL") or "gemini-3.8-flash")
-                except Exception as e:  # noqa: BLE001
-                    st.session_state["daily_sum_txt"] = IN.daily_summary(its) + f"\n（AI 失敗：{type(e).__name__}，改用規則清單）"
-            if st.session_state.get("daily_sum_txt"):
-                st.text(st.session_state["daily_sum_txt"])
-            for x in its:
-                st.button(f"{x['案號']} {x['事件']}（{x['期限'] or '未設'}）", key=f"ds_{x['case_id']}_{x['事件']}",
-                          type="tertiary", on_click=TU.open_case, args=(x["case_id"], "總覽", "工作台"))
-        st.subheader("常用操作")
-        TU.quick_actions("wb")
-        from . import digests as DG
-        n = DG.pending_count(conn, tid, name)
-        if n:
-            st.info(f"你有 {n} 份資料摘要還是草稿，確認後主管才看得到（「資料摘要」頁）。")
-        st.subheader("個人業績")
-        TU.performance(conn, cfg, tid, name, today, "wb")
-        with st.expander("我的階段漏斗"):
-            _funnel(D.stage_funnel(conn, tid, owner))
+        from . import workhub_ui as WU
+        sections = {}
+
+        def _reminders():
+            from . import supervision as SV
+            rems = SV.open_reminders(conn, tid, name)
+            if rems:
+                st.subheader("主管提醒")
+                for r in rems:
+                    with st.container(border=True):
+                        st.markdown(f"**{safe_text(r['case_no'])}　{safe_text(r['company_name'])}**")
+                        st.text(r["message"])
+                        c1, c2 = st.columns([4, 1], vertical_alignment="center")
+                        c1.caption(f"{r['sent_by']}・{r['sent_at'][:16]} UTC")
+                        if c2.button("已讀", key=f"ack_{r['id']}", type="primary"):
+                            SV.acknowledge(conn, tid, r["id"], name)
+                            st.rerun()
+        sections["主管提醒"] = _reminders
+
+        def _summary():
+            st.caption(":blue-badge[統計範圍] 你負責的案件（含代理期間）")
+            st.subheader("工作摘要")
+            st.caption(f"基準日 {today:%Y-%m-%d}｜點數字查看清單；等待回覆另外計算，不和期限分類重複")
+            TU.summary_bar(k["分類"], "wb")
+        sections["工作摘要"] = _summary
+
+        def _priority():
+            st.subheader("優先待辦")
+            shown = WU.quick_filter(conn, tid, name, todos, "wb_qf")      # 快速篩選（S7-12）
+            groups = TD.by_case(shown)
+            st.caption("同一案件的待辦合併顯示；主按鈕指向該先做的一項（需求確認優先於報價）。")
+            TU.priority_list(conn, tid, name, groups, today, "wb", "工作台", limit=6)
+            if len(groups) > 6:
+                st.button(f"查看全部 {len(groups)} 件", on_click=TU.open_filter, args=("全部",), type="tertiary")
+        sections["優先待辦"] = _priority
+
+        def _plan():
+            with st.expander("每日規劃（依期限、階段與客戶回覆排序）", icon=":material/event_note:"):
+                WU.daily_plan(conn, tid, me, todos, today, "wb_dp")
+        sections["每日規劃"] = _plan
+
+        def _daily():
+            from . import insights as IN
+            from .runtime import secret
+            with st.expander("今日摘要", icon=":material/wb_sunny:"):
+                its = IN.daily_items(todos)
+                gk = secret("GEMINI_API_KEY")
+                if st.button("產生今日摘要" + ("（AI）" if gk else ""), key="daily_sum"):
+                    try:
+                        st.session_state["daily_sum_txt"] = IN.daily_summary(its, gk or "", secret("GEMINI_MODEL") or "gemini-3.8-flash")
+                    except Exception as e:  # noqa: BLE001
+                        st.session_state["daily_sum_txt"] = IN.daily_summary(its) + f"\n（AI 失敗：{type(e).__name__}，改用規則清單）"
+                if st.session_state.get("daily_sum_txt"):
+                    st.text(st.session_state["daily_sum_txt"])
+                for x in its:
+                    st.button(f"{x['案號']} {x['事件']}（{x['期限'] or '未設'}）", key=f"ds_{x['case_id']}_{x['事件']}",
+                              type="tertiary", on_click=TU.open_case, args=(x["case_id"], "總覽", "工作台"))
+        sections["今日摘要"] = _daily
+
+        def _mobile():
+            with st.expander("手機快速工作台", icon=":material/smartphone:"):
+                WU.mobile_quick(conn, tid, me, todos, "wb_mq")
+        sections["手機快速工作台"] = _mobile
+
+        def _recent():
+            st.subheader("最近使用案件")
+            WU.recent(conn, tid, me, todos, name, "wb_rc")
+        sections["最近使用案件"] = _recent
+
+        def _drafts():
+            with st.expander("草稿復原中心", icon=":material/restore_page:"):
+                WU.drafts(conn, tid, me, "wb_dr")
+        sections["草稿復原中心"] = _drafts
+
+        def _actions():
+            st.subheader("常用操作")
+            TU.quick_actions("wb")
+            from . import digests as DG
+            n = DG.pending_count(conn, tid, name)
+            if n:
+                st.info(f"你有 {n} 份資料摘要還是草稿，確認後主管才看得到（「資料摘要」頁）。")
+        sections["常用操作"] = _actions
+
+        def _perf():
+            st.subheader("個人業績")
+            TU.performance(conn, cfg, tid, name, today, "wb")
+            with st.expander("我的階段漏斗"):
+                _funnel(D.stage_funnel(conn, tid, owner))
+        sections["個人業績"] = _perf
+        WU.render_sections(conn, tid, name, "layout_sales_wb", sections)      # 個人版面（S7-11）
         return
 
     from . import manager_pages as MP
