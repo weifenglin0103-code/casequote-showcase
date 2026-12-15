@@ -42,7 +42,9 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
                 reason = f"{reason}（{ov['set_by']} 設定處理期限）"
             elif ov["no_due_reason"]:
                 reason = f"{reason}（刻意不設期限：{ov['no_due_reason']}）"
+        case_owner = case["case_owner"] if "case_owner" in keys else case["owner"]
         out.append({"案號": case["case_no"], "客戶": case["company_name"], "責任人": case["owner"] or "未指定",
+                    "案件負責人": case_owner or "未指定",       # 案件負責人與當前待辦責任人分列（M7-01）
                     "事件": event, "期限": due.isoformat() if isinstance(due, date) else (due or ""),
                     "狀態": status, "原因": reason, "下一步": next_step, "case_id": cid})
 
@@ -122,7 +124,7 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
             st = ("已逾期" if vd < as_of else "今天到期" if vd == as_of else "已排定") if vd else "待處理"
             mgr = c["supervisor"] or (conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務主管' AND active=1"
                                                    " ORDER BY id LIMIT 1", (tenant_id,)).fetchone() or {"name": None})["name"]
-            add({**dict(c), "case_id": c["id"], "owner": mgr or c["owner"]}, "人工核對", vd or "", st,
+            add({**dict(c), "case_id": c["id"], "owner": mgr or c["owner"], "case_owner": c["owner"]}, "人工核對", vd or "", st,
                 f"{c['review_note'] or '歸案待確認'}（暫定負責人 {c['owner'] or '未指定'}，正式負責人待主管核對）",
                 "主管確認新舊案與窗口後指定正式負責人" + ("" if vd else "；請先設定核對期限"))
         if not c["contact_email"]:
@@ -157,9 +159,10 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
     from .todo_rules import follow_rules
     follow_rules(conn, cfg, tenant_id, as_of, add, out)
     # 交辦與風險追蹤：進行中算負責人的待辦；已回報待複核算交辦主管的待辦
-    for a in conn.execute("SELECT a.*, c.case_no, c.company_name FROM assignments a JOIN cases c ON c.id=a.case_id"
-                          " WHERE a.tenant_id=? AND a.status!='已結案'", (tenant_id,)):
-        row = {"case_id": a["case_id"], "case_no": a["case_no"], "company_name": a["company_name"]}
+    for a in conn.execute("SELECT a.*, c.case_no, c.company_name, c.owner AS case_owner FROM assignments a"
+                          " JOIN cases c ON c.id=a.case_id WHERE a.tenant_id=? AND a.status!='已結案'", (tenant_id,)):
+        row = {"case_id": a["case_id"], "case_no": a["case_no"], "company_name": a["company_name"],
+               "case_owner": a["case_owner"]}
         due = date.fromisoformat(a["due_on"])
         if a["status"] == "進行中":
             st = "已逾期" if due < as_of else "今天到期" if due == as_of else "已排定"

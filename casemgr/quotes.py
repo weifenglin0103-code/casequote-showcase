@@ -314,7 +314,7 @@ def status_trail(conn, tenant_id: int, case_id: int) -> list[dict]:
             d = json.loads(e["detail"] or "{}")
         except ValueError:
             d = {}
-        out.append({"時間": str(e["at"])[:16], "版本": f"v{d['version']}" if d.get("version") is not None else "",
+        out.append({"時間": _tz(e["at"]), "版本": f"v{d['version']}" if d.get("version") is not None else "",
                     "動作": e["kind"], "操作者": e["actor"], "關卡": d.get("role") or "",
                     "異動後狀態": d.get("status") or {"建立報價版本": "待送核", "報價已寄出": "已寄出"}.get(e["kind"], ""),
                     "理由": d.get("note") or d.get("decision") or ""})
@@ -324,7 +324,13 @@ def status_trail(conn, tenant_id: int, case_id: int) -> list[dict]:
 def approval_history(conn, tenant_id: int, case_id: int) -> list[dict]:
     """同案所有版本的簽核紀錄（新到舊）：誰、哪一版、什麼決定、理由、時間。"""
     get_case(conn, tenant_id, case_id)
-    return [dict(r) for r in conn.execute(
+    return [{**dict(r), "時間": _tz(r["時間"])} for r in conn.execute(
         "SELECT q.version AS 版本, a.role AS 關卡, a.approver AS 簽核人, a.decision AS 決定, COALESCE(a.note,'') AS 理由,"
         " a.at AS 時間 FROM approvals a JOIN quotes q ON q.id=a.quote_id WHERE q.case_id=? ORDER BY a.id DESC",
         (case_id,))]
+
+
+def _tz(at) -> str:
+    """資料庫存 UTC；簽核、退回與狀態紀錄一律換成公司時區並標明（G7-04）。"""
+    from .admin_ops import local_time
+    return local_time(str(at or ""), seconds=True)

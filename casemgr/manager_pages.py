@@ -236,6 +236,19 @@ def _forecast_panels(conn, cfg, tid, me, today):
             st.dataframe(pd.DataFrame(ae["負責人"]), width="stretch", hide_index=True)
 
 
+def _todo_reconcile(conn, cfg, tid, today, key):
+    """待辦對帳（G7-05、M7-01）：團隊表只算業務本人可執行的待辦；主管、等企業管理者與未分派的事項逐筆列出。"""
+    rc = TM.todo_reconcile(conn, cfg, tid, today)
+    st.caption("待辦對帳：" + rc["說明"] + "。團隊表的「待辦」只算業務本人可執行，「等待他人」另計。")
+    with st.expander(f"待辦逐筆對帳（{rc['全部']} 筆，依當前責任）"):
+        pick = st.segmented_control("當前責任", ["全部", *TM.RESP_TYPES], default="全部", key=key) or "全部"
+        rows = [r for r in rc["明細"] if pick == "全部" or r["當前責任"] == pick]
+        if rows:
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        else:
+            st.caption("沒有這類待辦。")
+
+
 def _gm_options(conn, tid, me, today, d, key):
     """重大案件的決策選項（G4-03）：要求查核、交辦主管、持續追蹤；都會留下紀錄。"""
     c = st.columns(3)
@@ -350,12 +363,24 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
                 label, page = fixes[d["構面"]]
                 st.button(label, key=f"hfix_{d['構面']}", on_click=lambda p=page: st.session_state.update(workspace_page=p))
     st.subheader("未來 7／30／90 天")
-    st.caption("成交預測只計有預計成交日且有報價的案件（金額 × 成交機率）；收款為到期未收款項。")
+    st.caption("成交預測只計有預計成交日且有報價的案件（金額 × 成交機率）；收款為到期未收款項。"
+               "無法估算時寫明缺少的資料，不以 0 元表示。")
     st.dataframe(pd.DataFrame(IN.forecast(conn, cfg, tid, today)), width="stretch", hide_index=True)
-    with st.expander("情境比較（保守／基準／樂觀）"):        # G3-17
-        sc = M.scenarios(M.expected_won(conn, cfg, tid, today))
-        st.dataframe(pd.DataFrame([{**r, "預估": money(r["預估"]) if r["預估"] is not None else "無法估算"} for r in sc]),
-                     width="stretch", hide_index=True)
+    with st.expander("情境比較（保守／基準／樂觀）"):        # G3-17、G7-07
+        from . import datascope as DS
+        sus = [r["id"] for r in DS.listing(conn, tid) if r["狀態"].startswith("疑似")]
+        exp = M.expected_won(conn, cfg, tid, today)
+        excl = None
+        if sus:
+            with DS.scenario(out_ids=sus):
+                excl = M.expected_won(conn, cfg, tid, today)
+        sc = M.scenarios(exp, excl)
+        fmt = lambda v: money(v) if v is not None else "無法估算"  # noqa: E731
+        st.dataframe(pd.DataFrame([{**r, "預估": fmt(r["預估"]),
+                                    **({"排除疑似案後": fmt(r["排除疑似案後"])} if "排除疑似案後" in r else {})}
+                                   for r in sc]), width="stretch", hide_index=True)
+        if sus:
+            st.caption(f"有 {len(sus)} 件疑似測試案尚待分類，兩個版本並列；分類確認前請一起看。")
     dq = M.data_quality(conn, cfg, tid, today)
     with st.expander(f"資料可信度 · {len(dq)} 件缺資料"):     # G3-15
         st.caption("缺報價、成本、正式負責人、下次跟進或收款排程的案件；補齊後預測與毛利才可信。")
@@ -380,6 +405,7 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
                 st.text(st.session_state["ov_ai"])
     st.subheader("團隊負荷")
     st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
+    _todo_reconcile(conn, cfg, tid, today, "ov_rc")
     if me["role"] == "總經理":          # 預測可靠度、商機流失、決策成效（G4-18～20）
         from . import ai_insights as AIN
         from . import ai_ui
@@ -880,6 +906,10 @@ def admin_center(conn, cfg, tid, me, today):
         from .datascope_ui import requests_box
         requests_box(conn, tid, me, key="mc_rq")
         panel(conn, me["name"], tid, key="mc_ds", cfg=cfg, today=today)
+        from . import admin_ops as AO      # 資料品質由企業自己看明細並處理（A5-11）
+        with st.expander("本公司資料品質"):
+            st.caption("只查本公司資料；平台端只看得到筆數，看不到案號。")
+            st.table(pd.DataFrame(AO.data_quality_checks(conn, tid)).drop(columns=["權責"]).set_index("項目"))
     with t1:
         st.caption("只能替職等在你之下的人員開通或重設密碼；" +
                    ("業務主管與總經理的帳號由總經理或管理者開通。" if role == "業務主管" else "總經理帳號由管理者開通。"))

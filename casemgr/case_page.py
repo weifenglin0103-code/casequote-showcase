@@ -327,6 +327,7 @@ def _attachments(conn, tid, case, actor, can_edit):
 
 
 def _history(conn, tid, case):
+    from .admin_ops import local_time as _lt
     rows = []
     for r in conn.execute("SELECT at, kind, actor, detail FROM events WHERE case_id=? ORDER BY id DESC LIMIT 300",
                           (case["id"],)):
@@ -335,7 +336,7 @@ def _history(conn, tid, case):
             detail = "；".join(f"{k}={v}" for k, v in d.items() if v not in (None, "", [], {}))
         except ValueError:
             detail = r["detail"] or ""
-        rows.append({"時間（UTC）": r["at"], "事件": r["kind"], "操作者": r["actor"], "內容": detail[:200]})
+        rows.append({"時間": _lt(r["at"], seconds=True), "事件": r["kind"], "操作者": r["actor"], "內容": detail[:200]})
     if rows:
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     else:

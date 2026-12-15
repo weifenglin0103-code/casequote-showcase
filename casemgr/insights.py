@@ -140,11 +140,15 @@ def health(conn, cfg, tenant_id: int, as_of: date) -> dict:
 
 # ---------- 7／30／90 天預測 ----------
 def forecast(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
-    """成交預測：有預計成交日且有報價的案件 × 成交機率；收款預測：到期未收的款項。附可估範圍。"""
+    """成交預測：有預計成交日且有報價的案件 × 成交機率；收款預測：到期未收的款項。
+
+    不輸出程式原始值（None、NaN、0／0），無法估算時寫明缺什麼（G7-01）；分母拆成總案量、已填／未填成交日與
+    本期可估件數（G7-02）。"""
     exp = {r["case_id"]: r for r in M.expected_won(conn, cfg, tenant_id, as_of)["明細"]}
     from . import datascope as DS
     active = conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage NOT IN ('簽約','未成交')" + DS.real_sql(),
                           (tenant_id,)).fetchall()
+    n_dated_all = sum(1 for c in active if c["expected_close_on"])
     out = []
     for days in (7, 30, 90):
         end = as_of + timedelta(days=days)
@@ -152,9 +156,20 @@ def forecast(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
         est = [exp[c["id"]] for c in dated if c["id"] in exp]
         due = conn.execute("SELECT COALESCE(SUM(amount - COALESCE(received_amount,0)),0) FROM billing WHERE tenant_id=?"
                            " AND due_on BETWEEN ? AND ?", (tenant_id, as_of.isoformat(), end.isoformat())).fetchone()[0]
-        out.append({"期間": f"未來 {days} 天", "預估成交": sum(e["預估"] for e in est) if est else None,
-                    "可估範圍": f"{len(est)}／{len(dated)} 件（有預計成交日）；另 {len(active) - len(dated)} 件未填預計成交日",
-                    "預計收款": due})
+        if est:
+            shown = f"NT$ {sum(e['預估'] for e in est):,}"
+        elif not active:
+            shown = "沒有進行中案件"
+        elif not n_dated_all:
+            shown = f"無法估算：{len(active)} 件皆未填預計成交日"
+        elif not dated:
+            shown = "無法估算：本期沒有預計成交的案件"
+        else:
+            shown = f"無法估算：本期 {len(dated)} 件尚無核准報價"
+        out.append({"期間": f"未來 {days} 天", "預估成交": shown,
+                    "總案量": len(active), "已填成交日": n_dated_all, "未填成交日": len(active) - n_dated_all,
+                    "本期可估件數": f"{len(est)}／{len(dated)} 件" if dated else "本期無案件",
+                    "預計收款": f"NT$ {int(due or 0):,}"})
     return out
 
 

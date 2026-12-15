@@ -168,7 +168,7 @@ def test_ui_pages_render(tmp_path, monkeypatch):
     st.cache_resource.clear()
     try:
         for user, pages in (("sales.b", ["工作台", "案件頁", "需求確認與補件", "報價試算", "核准與寄送", "案件總覽"]),
-                            ("mgr.b", ["工作台", "核准與寄送", "經營總覽", "案件總覽", "案件頁", "風險與交辦"]),
+                            ("mgr.b", ["工作台", "核准與寄送", "經營總覽", "案件總覽", "案件頁", "風險與交辦", "管理中心"]),
                             ("gm.b", ["經營總覽", "核准與寄送", "風險與交辦", "團隊"])):
             at = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "app.py"), default_timeout=90)
             at.run()

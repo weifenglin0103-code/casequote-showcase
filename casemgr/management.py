@@ -328,8 +328,10 @@ def escalation(item: dict, as_of: date, last_action: str = "") -> dict:
             od = 0
     met, miss = [], []
     (met if od >= ESCALATE["逾期天數"] else miss).append(f"逾期 {od}／{ESCALATE['逾期天數']} 天")
-    (met if (item.get("金額") or 0) >= ESCALATE["金額"] else miss).append(
-        f"影響金額 NT$ {(item.get('金額') or 0):,}／{ESCALATE['金額']:,}")
+    amt = item.get("金額")
+    (met if (amt or 0) >= ESCALATE["金額"] else miss).append(       # 未評估不寫成 0 元（G7-09）
+        (f"{item.get('金額意義') or '影響金額'} NT$ {amt:,}" if amt else "影響金額尚未評估")
+        + f"／門檻 NT$ {ESCALATE['金額']:,}")
     should = od >= ESCALATE["逾期天數"] or ((item.get("金額") or 0) >= ESCALATE["金額"] and od > 0)
     return {"門檻": f"逾期 ≥ {ESCALATE['逾期天數']} 天，或金額 ≥ NT$ {ESCALATE['金額']:,} 且已逾期",
             "已符合": "、".join(met) or "無", "尚缺": "、".join(miss) or "無", "上次處理": last_action or "尚無紀錄",
@@ -978,14 +980,22 @@ def data_quality(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
 SCENARIOS = {"保守": 0.7, "基準": 1.0, "樂觀": 1.2}
 
 
-def scenarios(exp: dict) -> list[dict]:
-    """保守／基準／樂觀：成交機率分別 ×0.7、×1、×1.2（上限 100%），列出假設、排除案件與涵蓋率。"""
+def scenarios(exp: dict, excluded: Optional[dict] = None) -> list[dict]:
+    """保守／基準／樂觀：成交機率分別 ×0.7、×1、×1.2（上限 100%），列出假設、排除案件與涵蓋率。
+    傳入 excluded（排除疑似測試案後的 expected_won）時並列兩個版本（G7-07）；不可估時為 None。"""
+    def total(e: dict, k: float) -> Optional[int]:
+        if not forecast_state(e)["可估"]:
+            return None
+        return sum(round(r["含稅"] * min(100, r["成交機率"] * k) / 100) for r in e["明細"])
     fs = forecast_state(exp)
     out = []
     for name, k in SCENARIOS.items():
-        total = sum(round(r["含稅"] * min(100, r["成交機率"] * k) / 100) for r in exp["明細"])
-        out.append({"情境": name, "假設": f"成交機率 ×{k}（上限 100%）", "預估": total if fs["可估"] else None,
-                    "排除": f"{len(exp['無法估算'])} 件尚無報價", "涵蓋": fs["涵蓋"]})
+        row = {"情境": name, "假設": f"成交機率 ×{k}（上限 100%）", "預估": total(exp, k),
+               "排除": f"{len(exp['無法估算'])} 件尚無報價", "涵蓋": fs["涵蓋"]}
+        if excluded is not None:
+            row["排除疑似案後"] = total(excluded, k)
+            row["排除後涵蓋"] = forecast_state(excluded)["涵蓋"]
+        out.append(row)
     return out
 
 

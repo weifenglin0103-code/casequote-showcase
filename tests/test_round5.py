@@ -215,13 +215,13 @@ def test_round6_impact_request_flow_and_quality(conn):
     tid, real = proposal(conn, "正式客戶六")
     _, sus = proposal(conn, "（測試）第六輪")
     approve_quote(conn, tid, quote(conn, tid, sus), "主管B", note="例外核准：測試")
-    imp = DS.impact(conn, CFG, [sus], "測試", TODAY)
-    rows = {(r["範圍"], r["指標"]): r for r in imp}
+    imp = DS.impact(conn, CFG, [sus], "測試", TODAY, include_platform=True)
+    rows = {(r["統計範圍"].split("（")[0], r["指標"]): r for r in imp}
     tname = conn.execute("SELECT name FROM tenants WHERE id=?", (tid,)).fetchone()["name"]
-    assert rows[(tname, "正式案件")]["分類前"] - rows[(tname, "正式案件")]["分類後"] == 1
-    assert rows[(tname, "可估案件")]["分類前"] == 1 and rows[(tname, "可估案件")]["分類後"] == 0
-    assert rows[(tname, "預估成交")]["分類後"] == "無法估算"
-    assert rows[("平台合計", "正式案件")]["分類前"] - rows[("平台合計", "正式案件")]["分類後"] == 1
+    assert rows[(tname, "正式案件")]["_前"] - rows[(tname, "正式案件")]["_後"] == 1
+    assert rows[(tname, "可估案件")]["_前"] == 1 and rows[(tname, "可估案件")]["_後"] == 0
+    assert rows[(tname, "預估成交")]["分類後預覽"] == "無法估算"
+    assert rows[("平台合計", "正式案件")]["_前"] - rows[("平台合計", "正式案件")]["_後"] == 1
     assert DS.class_of(conn.execute("SELECT * FROM cases WHERE id=?", (sus,)).fetchone()) == "正式"   # 只試算不寫入
     rid = DS.request(conn, tid, sus, "測試", "業務B", "驗收用")
     with pytest.raises(C.CaseError):

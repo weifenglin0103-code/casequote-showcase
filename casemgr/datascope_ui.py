@@ -64,8 +64,10 @@ def panel(conn, actor: str, tenant_id=None, key: str = "ds", flash: str = "_flas
             st.info(f"預覽：{pv['件數']} 件改為「{to}」；移出正式統計 {pv['移出正式統計']} 件、移入 {pv['移入正式統計']} 件，"
                     f"影響報價金額 NT$ {pv['影響報價金額']:,}。業績、預估成交、週報與風險會依新分類重算。")
             if cfg is not None and today is not None:       # 分類前後完整比較（M6-01、A4-01）
-                imp = DS.impact(conn, cfg, [r["id"] for r in pick], to, today)
-                st.dataframe(pd.DataFrame(imp), hide_index=True, width="stretch")
+                imp = DS.impact(conn, cfg, [r["id"] for r in pick], to, today, tenant_id=tenant_id)
+                st.dataframe(pd.DataFrame([{k: v for k, v in r.items() if not k.startswith("_")} for r in imp]),
+                             hide_index=True, width="stretch")
+                st.caption("只計本公司正式案件，不含其他企業；畫面為預覽，按「確認分類」前不會寫入。")
         if not why:
             st.caption("請先選擇或填寫原因，才能送出。")
         if st.button("確認分類", key=f"{key}_go", type="primary", disabled=not pick or not why):

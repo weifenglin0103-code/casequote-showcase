@@ -353,8 +353,9 @@ def _account_list(conn) -> None:
     if scope_code:      # 公司管理者只看自己公司（A-15）
         pending = [a for a in pending if a.get("tenant_code") == scope_code]
         active = [a for a in active if a.get("tenant_code") == scope_code]
+    # 測試資料分類屬企業營運，移到前台主管的管理中心；平台不再看到案號與分類預覽（A5-02、A5-05）
     names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "維運",
-             "測試資料", "操作稽核", "管理者"]
+             "操作稽核", "管理者"]
     shown = AO.allowed_tabs(me, names)
     sel = _admin_nav(conn, shown)          # 左側導覽取代九個橫向分頁（A2 首頁提案）
     env_badge(conn)
@@ -379,14 +380,6 @@ def _account_list(conn) -> None:
     if "操作稽核" in tabs:
         with audit_tab:
             _audit_panel(conn)
-    if "測試資料" in tabs:       # 測試資料中心（A3-01）
-        with tabs["測試資料"]:
-            from .datascope_ui import panel
-            st.caption("正式／展示／測試分類。名稱像測試的案件先列為「疑似」，確認後才排除；每批可預覽、稽核與復原。")
-            from . import workdate as WD
-            from .config import load_config
-            _cfg = load_config(_config_dir())
-            panel(conn, _admin_actor()["name"], key="ad_ds", flash=_FLASH, cfg=_cfg, today=WD.work_today(conn, _cfg))
     if "邀請碼" in tabs:
         with invites:
             from .invite_ui import invite_panel
@@ -428,9 +421,9 @@ def _account_list(conn) -> None:
 
 ADMIN_GROUPS = (("平台總覽", ("總覽",)), ("組織管理", ("公司管理",)),
                 ("帳號與權限", ("邀請碼", "待開通", "已開通", "管理者")), ("服務監控", ("系統狀態",)),
-                ("資料與維運", ("維運", "測試資料")), ("操作稽核", ("操作稽核",)))
+                ("資料與維運", ("維運",)), ("操作稽核", ("操作稽核",)))
 ADMIN_ICONS = {"總覽": "dashboard", "公司管理": "apartment", "邀請碼": "key", "待開通": "person_add", "已開通": "group",
-               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "測試資料": "science", "操作稽核": "fact_check"}
+               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "操作稽核": "fact_check"}
 
 
 def admin_title() -> str:
@@ -547,15 +540,21 @@ def _admin_overview(conn) -> None:
     st.caption(f"檢查時間：{AO.local_time(ov['檢查時間'])}｜服務與收信：正常 {sm['正常']}、設定不完整 {sm['設定不完整']}、"
                f"異常 {sm['異常']}、未檢查 {sm['未檢查']}｜未解除異常紀錄 {ov['未解除異常']} 件"
                "（只反映已記錄的異常，不代表其他服務正常）")
+    env = environment(conn)
+    rows = AO.launch_checklist(conn, ov, AS2.mail_settings(conn).mode, env["環境"],
+                               bool(secret("CASEMGR_ADMIN_PASSWORD_HASH")))
+    n_ok = sum(r["結果"] == "通過" for r in rows)
+    n_un = sum(r["結果"] == "未檢查" for r in rows)
     tot = next((r for r in ov["公司"] if r["公司"] == "合計"), {})
+    # 平台首頁只放企業數、席次與服務狀態，不放案件量（A5-06）；未檢查與健檢表同一口徑（含寄信模式）
     cards = [("公司", len([r for r in ov["公司"] if r["公司"] != "合計"]), "公司管理"),
              ("在職員工", tot.get("在職", "—"), "已開通"), ("已開通帳號", tot.get("已開通", "—"), "已開通"),
-             ("案件", tot.get("案件", "—"), "測試資料"), ("未檢查服務", sm["未檢查"], "系統狀態"),
+             ("健檢通過", f"{n_ok}／{len(rows)}", "系統狀態"), ("健檢未檢查", n_un, "系統狀態"),
              ("異常", sm["異常"] + ov["未解除異常"], "維運")]
     for col, (label, val, page) in zip(st.columns(len(cards)), cards):     # 統計卡片可點入（A3-13）
         col.button(f"{label}\n\n**{val}**", key=f"ovc_{label}", width="stretch",
                    on_click=lambda p_=page: st.session_state.update(admin_section=p_))
-    todo = AO.todo_summary(ov)
+    todo = AO.todo_summary(ov, rows)
     st.markdown("**需要處理**")
     if todo:
         for i, t in enumerate(todo):     # 事項＋處理入口（A2 首頁提案）
@@ -577,7 +576,6 @@ def _admin_overview(conn) -> None:
     st.markdown("**服務狀態**（依最近一次實際檢查與設定，不從按鈕存在推論）")
     _sv = [{"服務": k, **v, "距今": AO.age_text(v.get("最後檢查"))} for k, v in ov["服務"].items()]
     st.dataframe(pd.DataFrame(AO.localize_rows(_sv)), hide_index=True, width="stretch")
-    env = environment(conn)
     with st.expander("上線健檢（未執行的項目標為「未檢查」，不算通過）", expanded=True):
         me = _admin_actor()
         if st.button("一鍵健檢（非破壞性：不寄信、不改帳號資料、不還原正式資料）", key="hc_all", type="primary"):
@@ -595,12 +593,8 @@ def _admin_overview(conn) -> None:
                     last[i] = one
                     st.session_state["hc_last"] = last
                     st.rerun()
-        rows = AO.launch_checklist(conn, ov, AS2.mail_settings(conn).mode, env["環境"],
-                                   bool(secret("CASEMGR_ADMIN_PASSWORD_HASH")))
         for r in rows:
             r["最後檢查"] = AO.local_time(r["最後檢查"]) if r["最後檢查"] else ""
-        n_ok = sum(r["結果"] == "通過" for r in rows)
-        n_un = sum(r["結果"] == "未檢查" for r in rows)
         st.progress(n_ok / len(rows), text=f"通過 {n_ok}／{len(rows)} 項｜未通過 {len(rows) - n_ok - n_un}｜未檢查 {n_un}")  # A3-14
         st.table(pd.DataFrame(rows).set_index("項目"))      # st.table 會自動換行，不截斷（A3-04）
         st.download_button("下載健檢報告 PDF", AO.health_pdf(rows, f"{admin_title()} 上線健檢"), "上線健檢.pdf",
@@ -609,8 +603,9 @@ def _admin_overview(conn) -> None:
         if hist:
             st.markdown("**歷次健檢**")
             st.dataframe(pd.DataFrame(hist), hide_index=True, width="stretch")
-    with st.expander("資料品質健檢（測試分類、負責人、成交日、例外核准意見、離職帳號、跨公司隔離）"):   # A4-09
-        st.table(pd.DataFrame(AO.data_quality_checks(conn)).set_index("項目"))
+    with st.expander("資料品質健檢（只列筆數；個案由各企業在前台處理）"):   # A4-09、A5-11
+        st.caption("平台只確認檢查機制正常執行，不查看案號、客戶或金額。標示「企業」的項目請通知該企業管理者處理。")
+        st.table(pd.DataFrame(AO.data_quality_checks(conn)).drop(columns=["說明"]).set_index("項目"))
     with st.expander("帳號生命週期（未邀請、邀請未使用、已過期、待開通、已啟用、停權、離職）"):   # A3-05
         lc = AO.lifecycle_summary(conn)
         cnt: dict = {}

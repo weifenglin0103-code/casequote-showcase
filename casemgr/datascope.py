@@ -224,35 +224,76 @@ def real_ids(conn, tenant_id: int) -> set:
 
 
 def metrics(conn, cfg, tenant_id: int, as_of) -> dict:
+    """分類影響用的指標原始值：件數為整數，預估成交無法估算時為 None（不以 0 取代，M7-05）。"""
     from . import management as M
     exp = M.expected_won(conn, cfg, tenant_id, as_of)
     fs = M.forecast_state(exp)
     ok = real_ids(conn, tenant_id)
     risk = M.risk_amount([r for r in M.risk_signals(conn, cfg, tenant_id, as_of) if r["嚴重度"] >= 3 and r["case_id"] in ok])
     n = conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (tenant_id,)).fetchone()[0]
-    return {"正式案件": n, "可估案件": fs["可估"], "預估成交": fs["顯示"],
-            "重大風險金額": f"NT$ {risk['去重金額']:,}", "高價值案件": M.followup_rate(conn, cfg, tenant_id, as_of)["高價值案件"]}
+    return {"正式案件": n, "可估案件": fs["可估"],
+            "預估成交": exp["合計"] if fs["可估"] else None, "_預估狀態": fs["顯示"],
+            "重大風險金額": risk["去重金額"], "高價值案件": M.followup_rate(conn, cfg, tenant_id, as_of)["高價值案件"]}
 
 
-def impact(conn, cfg, case_ids: list[int], to: str, as_of) -> list[dict]:
-    """每家受影響公司（與平台合計）分類前後的正式案件數、可估案件、預估成交、重大風險金額與高價值案件。
-    只試算、不寫入。"""
+_MONEY = ("預估成交", "重大風險金額")
+
+
+def _fmt(key: str, v, state: str = "") -> str:
+    if key in _MONEY:
+        return f"NT$ {v:,}" if v is not None else (state or "無法估算")
+    return f"{v} 件"
+
+
+def _delta(key: str, a, b) -> str:
+    """變化欄（M7-05）：分類後無法估算時寫明原因，不用零元或負數取代。"""
+    if key in _MONEY and (a is None or b is None):
+        if a is None and b is None:
+            return "仍無法估算"
+        return "缺少可估樣本，無法估算" if b is None else "由無法估算變為可估"
+    d = b - a
+    if d == 0:
+        return "不變"
+    unit = "元" if key in _MONEY else "件"
+    amt = f"NT$ {abs(d):,}" if key in _MONEY else f"{abs(d)} {unit}"
+    return ("增加 " if d > 0 else "減少 ") + amt
+
+
+def impact(conn, cfg, case_ids: list[int], to: str, as_of, tenant_id=None, include_platform: bool = False) -> list[dict]:
+    """分類前後的正式案件數、可估案件、預估成交、重大風險金額與高價值案件，附變化欄與統計範圍。只試算、不寫入。
+
+    企業端（傳 tenant_id）只看本公司，不顯示平台或其他企業的合計（第七輪 p2、A5-02）；
+    include_platform 只供平台內部測試，畫面不使用。"""
     ids = [int(i) for i in case_ids]
     tids = sorted({r["tenant_id"] for r in conn.execute(
         f"SELECT tenant_id FROM cases WHERE id IN ({','.join('?' * len(ids))})", ids)}) if ids else []
+    if tenant_id is not None:
+        tids = [t for t in tids if t == tenant_id]
+    sc = dict(out_ids=ids if to != "正式" else (), in_ids=ids if to == "正式" else ())
     rows = []
     for t in tids:
         name = conn.execute("SELECT name FROM tenants WHERE id=?", (t,)).fetchone()["name"]
         before = metrics(conn, cfg, t, as_of)
-        with scenario(out_ids=ids if to != "正式" else (), in_ids=ids if to == "正式" else ()):
+        with scenario(**sc):
             after = metrics(conn, cfg, t, as_of)
         for k in before:
-            rows.append({"範圍": name, "指標": k, "分類前": before[k], "分類後": after[k]})
-    allt = [r["id"] for r in conn.execute("SELECT id FROM tenants")]
-    pb = sum(conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (t,)).fetchone()[0] for t in allt)
-    with scenario(out_ids=ids if to != "正式" else (), in_ids=ids if to == "正式" else ()):
-        pa = sum(conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (t,)).fetchone()[0] for t in allt)
-    rows.append({"範圍": "平台合計", "指標": "正式案件", "分類前": pb, "分類後": pa})
+            if k.startswith("_"):
+                continue
+            sb = before["_預估狀態"] if k == "預估成交" else ""
+            sa = after["_預估狀態"] if k == "預估成交" else ""
+            rows.append({"統計範圍": f"{name}（本公司正式案件）", "指標": k, "幣別": "NT$" if k in _MONEY else "—",
+                         "目前": _fmt(k, before[k], sb), "分類後預覽": _fmt(k, after[k], sa),
+                         "變化": _delta(k, before[k], after[k]),
+                         "_前": before[k], "_後": after[k]})
+    if include_platform:
+        allt = [r["id"] for r in conn.execute("SELECT id FROM tenants")]
+        cnt = lambda: sum(conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(),  # noqa: E731
+                                       (t,)).fetchone()[0] for t in allt)
+        pb = cnt()
+        with scenario(**sc):
+            pa = cnt()
+        rows.append({"統計範圍": "平台合計", "指標": "正式案件", "幣別": "—", "目前": f"{pb} 件", "分類後預覽": f"{pa} 件",
+                     "變化": _delta("正式案件", pb, pa), "_前": pb, "_後": pa})
     return rows
 
 

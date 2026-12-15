@@ -1332,7 +1332,9 @@ elif page == "核准與寄送":
                             " FROM approvals WHERE quote_id=?", (q["id"],)).fetchall()
         if appr:
             st.markdown("**本版簽核（含主管意見）**")
-            st.dataframe(pd.DataFrame([dict(a) for a in appr]), width="stretch", hide_index=True)
+            from casemgr.admin_ops import local_time as _lt
+            st.dataframe(pd.DataFrame([{**dict(a), "時間": _lt(a["時間"], seconds=True)} for a in appr]),
+                         width="stretch", hide_index=True)
         prev = conn.execute("SELECT id FROM quotes WHERE case_id=? AND version<? ORDER BY version DESC LIMIT 1",
                             (q["case_id"], q["version"])).fetchone()
         if prev:

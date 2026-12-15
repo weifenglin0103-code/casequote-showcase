@@ -141,6 +141,7 @@ def _workbench(conn, cfg, tid, me, today):
     with right:
         st.subheader("人員工作量")
         st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
+        MP._todo_reconcile(conn, cfg, tid, today, "wb_rc")
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("各階段漏斗")

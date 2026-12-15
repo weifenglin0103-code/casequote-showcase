@@ -239,7 +239,7 @@ def workload(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
     fl = flags(conn, tenant_id)
     sales = [r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務' AND active=1"
                                              " ORDER BY name", (tenant_id,))]
-    rows = {n: {"業務": n, "進行中": 0, "點數": 0, "逾期": 0, "待辦": 0, "協辦": 0} for n in sales}
+    rows = {n: {"業務": n, "進行中": 0, "點數": 0, "逾期": 0, "待辦": 0, "等待他人": 0, "協辦": 0} for n in sales}
     active = conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage NOT IN ('簽約','未成交')", (tenant_id,)).fetchall()
     for c in active:
         pts = (c["complexity"] or DEFAULT_COMPLEXITY) + (RISK_BONUS if fl.get(c["id"], {}).get("high_risk") else 0)
@@ -251,12 +251,51 @@ def workload(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
                 rows[a]["協辦"] += 1
     for t in _todos(conn, cfg, tenant_id, as_of, None):
         if t["責任人"] in rows and t["分類"] != "等待回覆":
+            if waiting_on(t):           # 等企業管理者等他人處理的事項另計，不算個人可執行量（S7-02、M7-13）
+                rows[t["責任人"]]["等待他人"] += 1
+                continue
             rows[t["責任人"]]["待辦"] += 1
             rows[t["責任人"]]["逾期"] += t["分類"] == "逾期"
     total = sum(r["進行中"] for r in rows.values()) or 1
     for r in rows.values():
         r["案件占比"] = f"{round(r['進行中'] / total * 100)}%"
     return sorted(rows.values(), key=lambda r: -r["點數"])
+
+
+def waiting_on(t: dict) -> str:
+    """待辦是否在等他人處理；回傳等待對象，空字串表示本人可執行。"""
+    from .mailer import PREVIEW
+    if t.get("狀態") == PREVIEW:
+        return "企業管理者"
+    if t.get("分類") == "等待回覆" or t.get("狀態") == "等待回覆":
+        return "客戶"
+    return ""
+
+
+RESP_TYPES = ("業務", "主管", "企業管理者", "等待客戶", "未分派")
+
+
+def todo_reconcile(conn, cfg, tenant_id: int, as_of: date) -> dict:
+    """待辦對帳（G7-05、M7-13）：全部待辦依當前責任分列業務、主管、企業管理者、等待客戶與未分派，
+    逐筆附識別碼（案號＋事件＋責任人），讓主管工作台與團隊表的差額可追到實際任務。"""
+    from .dashboards import _todos
+    staff = {r["name"]: r["role"] for r in conn.execute("SELECT name, role FROM staff WHERE tenant_id=? AND active=1",
+                                                       (tenant_id,))}
+    items = []
+    for t in _todos(conn, cfg, tenant_id, as_of, None):
+        w = waiting_on(t)
+        role = staff.get(t["責任人"])
+        kind = ("等待客戶" if w == "客戶" else "企業管理者" if w == "企業管理者" else
+                "業務" if role == "業務" else "主管" if role in ("業務主管", "總經理") else "未分派")
+        items.append({"識別碼": f"{t['案號']}｜{t['事件']}｜{t['責任人']}", "案號": t["案號"], "客戶": t["客戶"],
+                      "事件": t["事件"], "當前責任": kind, "責任人": t["責任人"],
+                      "案件負責人": t.get("案件負責人", t["責任人"]), "期限": t["期限"] or "無期限", "分類": t["分類"]})
+    counts = {k: sum(i["當前責任"] == k for i in items) for k in RESP_TYPES}
+    open_n = len(items) - counts["等待客戶"]
+    sales_exec = counts["業務"]
+    return {"全部": len(items), "需處理": open_n, "分列": counts, "明細": items,
+            "說明": (f"需處理 {open_n} 筆＝業務可執行 {sales_exec}＋主管 {counts['主管']}＋等企業管理者 "
+                   f"{counts['企業管理者']}＋未分派 {counts['未分派']}（另等待客戶回覆 {counts['等待客戶']} 筆不計）")}
 
 
 def suggest_owner(conn, cfg, tenant_id: int, as_of: date, exclude: str = "") -> dict | None:

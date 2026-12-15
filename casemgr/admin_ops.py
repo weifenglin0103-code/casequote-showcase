@@ -33,7 +33,7 @@ SCOPES = {
 TABS_BY_SCOPE = {
     "平台": None,   # None＝全部
     "公司": ("總覽", "邀請碼", "待開通", "已開通", "公司管理"),
-    "維運": ("總覽", "系統狀態", "維運", "測試資料", "操作稽核"),
+    "維運": ("總覽", "系統狀態", "維運", "操作稽核"),
     "稽核": ("總覽", "操作稽核", "維運"),
 }
 
@@ -345,16 +345,14 @@ def overview(conn, configured: Optional[dict] = None, mailboxes=None) -> dict:
     rows = []
     for t in tenants:
         tid = t["id"]
-        q = lambda sql: conn.execute(sql, (tid,)).fetchone()[0]  # noqa: E731
         ac = account_counts(conn, tid)
+        # 平台首頁只保留帳號席次與服務狀態，不顯示各企業案件量或交辦（A5-06）
         rows.append({"公司": f"{t['name']}（{t['code']}）",
                      "在職": ac["在職"], "已開通": ac["已開通"], "待開通": ac["待開通"],
-                     "案件": q("SELECT COUNT(*) FROM cases WHERE tenant_id=?"),
-                     "未結交辦": q("SELECT COUNT(*) FROM assignments WHERE tenant_id=? AND status!='已結案'"),
                      "收信": mailbox_state(conn, tid, t["code"], mailboxes)["狀態"],
                      "週報同步": "是" if t["code"] in sheets_codes(conn) else "否"})
     if rows:
-        rows.append({"公司": "合計", **{k: sum(r[k] for r in rows) for k in ("在職", "已開通", "待開通", "案件", "未結交辦")},
+        rows.append({"公司": "合計", **{k: sum(r[k] for r in rows) for k in ("在職", "已開通", "待開通")},
                      "收信": "—", "週報同步": "—"})
     services = service_states(conn, configured)
     states = [v["狀態"] for v in services.values()] + [r["收信"] for r in rows if r["公司"] != "合計"]
@@ -364,8 +362,9 @@ def overview(conn, configured: Optional[dict] = None, mailboxes=None) -> dict:
             "檢查時間": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
 
 
-def todo_summary(ov: dict) -> list[dict]:
-    """後台首頁「需要處理」：帳號差額、缺設定的公司、未檢查的服務、未解除異常，各附處理入口（A2-01、A2-02）。"""
+def todo_summary(ov: dict, checklist: Optional[list[dict]] = None) -> list[dict]:
+    """後台首頁「需要處理」：帳號差額、缺設定的公司、未檢查的服務、未解除異常，各附處理入口（A2-01、A2-02）。
+    傳入上線健檢結果時，未檢查與未通過項目改以健檢為準，與健檢表同一口徑（含寄信模式）。"""
     out = []
     ac = ov["帳號核對"]
     if not ac["一致"]:
@@ -373,9 +372,16 @@ def todo_summary(ov: dict) -> list[dict]:
     miss = [r["公司"] for r in ov["公司"] if r["收信"] == "設定不完整"]
     if miss:
         out.append({"事項": f"{len(miss)} 家公司收信設定不完整：{'、'.join(miss)}", "處理": "前往設定", "分頁": "系統狀態"})
-    unchecked = [k for k, v in ov["服務"].items() if v["狀態"] == "未檢查"]
+    unchecked = ([r["項目"] for r in checklist if r["結果"] == "未檢查"] if checklist is not None
+                 else [k for k, v in ov["服務"].items() if v["狀態"] == "未檢查"])
     if unchecked:
-        out.append({"事項": f"{len(unchecked)} 項服務尚未檢查：{'、'.join(unchecked)}", "處理": "查看服務", "分頁": "系統狀態"})
+        out.append({"事項": f"{len(unchecked)} 項尚未檢查：{'、'.join(unchecked)}", "處理": "查看服務", "分頁": "系統狀態"})
+    if checklist is not None:
+        covered = ("公司收信", "帳號統計一致")         # 上面已各自列出，避免重複
+        failed = [r["項目"] for r in checklist if r["結果"] == "未通過" and r["項目"] not in covered]
+        if failed:
+            out.append({"事項": f"上線健檢 {len(failed)} 項未通過：{'、'.join(failed)}", "處理": "查看設定",
+                        "分頁": "系統狀態"})
     incomplete = [k for k, v in ov["服務"].items() if v["狀態"] == "設定不完整"]
     if incomplete:
         out.append({"事項": f"{len(incomplete)} 項服務設定不完整：{'、'.join(incomplete)}", "處理": "查看設定", "分頁": "系統狀態"})
@@ -765,8 +771,8 @@ def health_pdf(rows: list[dict], title: str, tz: str = "Asia/Taipei") -> bytes:
 
 
 # ---------- 時區（A3-09） ----------
-def local_time(ts, tz: str = "Asia/Taipei") -> str:
-    """UTC 時間（字串或 datetime）轉成公司時區顯示，保留時區標記。"""
+def local_time(ts, tz: str = "Asia/Taipei", seconds: bool = False) -> str:
+    """UTC 時間（字串或 datetime）轉成公司時區顯示，保留時區標記（G7-04）。"""
     from zoneinfo import ZoneInfo
     if not ts:
         return ""
@@ -779,7 +785,7 @@ def local_time(ts, tz: str = "Asia/Taipei") -> str:
         ts = ts.replace(tzinfo=timezone.utc)
     z = ZoneInfo(tz)
     label = {"Asia/Taipei": "台北"}.get(tz, tz)
-    return ts.astimezone(z).strftime("%Y-%m-%d %H:%M") + f"（{label}）"
+    return ts.astimezone(z).strftime("%Y-%m-%d %H:%M" + (":%S" if seconds else "")) + f"（{label}）"
 
 
 # ---------- 帳號生命週期（A3-05、A3-07） ----------
@@ -882,34 +888,52 @@ def localize_rows(rows: list[dict], keys=("最後檢查", "最後成功", "時�
 
 
 # ---------- 資料品質健檢（A4-09） ----------
-def data_quality_checks(conn) -> list[dict]:
-    """非破壞性的資料品質檢查：每項列出問題筆數與處理入口。"""
+def data_quality_checks(conn, tenant_id: Optional[int] = None) -> list[dict]:
+    """非破壞性的資料品質檢查：每項列出問題筆數與處理入口。
+
+    平台端（tenant_id=None）只回傳筆數，不列案號、客戶或金額，處理交給各企業（A5-02、A5-11）；
+    企業端（傳 tenant_id）只查本公司，並列出案號供主管處理。"""
     from . import datascope as DS
     from .management import ACTIVE
     from .quotes import exception_reasons
     act = ",".join(f"'{x}'" for x in ACTIVE)
+    mine = tenant_id is not None
+    tf, args = (" AND c.tenant_id=?", (tenant_id,)) if mine else ("", ())
     rows = []
 
-    def add(item, n, how, detail=""):
-        rows.append({"項目": item, "結果": "通過" if n == 0 else f"{n} 筆待處理", "說明": detail, "處理方式": "" if n == 0 else how})
-    sus = [r for r in DS.listing(conn) if r["狀態"].startswith("疑似")]
-    add("疑似測試案未分類", len(sus), "測試資料 → 確認分類", "、".join(f"{r['公司']} {r['案號']}" for r in sus[:5]))
-    no_owner = conn.execute(f"SELECT COUNT(*) FROM cases WHERE stage IN ({act}) AND (owner IS NULL OR owner='')").fetchone()[0]
-    add("進行中案件沒有負責人", no_owner, "前台由主管指定負責人")
-    no_close = conn.execute(f"SELECT COUNT(*) FROM cases WHERE stage IN ({act}) AND expected_close_on IS NULL").fetchone()[0]
-    add("進行中案件缺預計成交日", no_close, "前台案件頁補預計成交日（期間預測需要）")
-    miss = 0
-    for q in conn.execute("SELECT * FROM quotes WHERE status IN ('已核准','已寄出')"):
+    def add(item, ids, how, owner="企業"):
+        n = len(ids) if isinstance(ids, (list, tuple, set)) else int(ids)
+        detail = "、".join(ids[:8]) if mine and isinstance(ids, list) else ""
+        where = how if mine or owner == "平台" else "通知企業管理者在前台處理（平台不查看個案）"
+        rows.append({"項目": item, "結果": "通過" if n == 0 else f"{n} 筆待處理", "說明": detail,
+                     "處理方式": "" if n == 0 else where, "權責": owner})
+
+    def nos(sql):
+        return [r[0] for r in conn.execute(sql + tf, args)]
+    sus = [r for r in DS.listing(conn, tenant_id) if r["狀態"].startswith("疑似")]
+    add("疑似測試案未分類", [r["案號"] for r in sus], "管理中心 → 測試資料：申請或確認分類")
+    add("進行中案件沒有負責人",
+        nos(f"SELECT c.case_no FROM cases c WHERE c.stage IN ({act}) AND (c.owner IS NULL OR c.owner='')"),
+        "案件頁由主管指定負責人")
+    add("進行中案件缺預計成交日",
+        nos(f"SELECT c.case_no FROM cases c WHERE c.stage IN ({act}) AND c.expected_close_on IS NULL"),
+        "案件頁補預計成交日（期間預測需要）")
+    miss = []
+    for q in conn.execute("SELECT q.*, c.case_no FROM quotes q JOIN cases c ON c.id=q.case_id"
+                          " WHERE q.status IN ('已核准','已寄出')" + tf, args):
         if exception_reasons(q) and conn.execute("SELECT 1 FROM approvals WHERE quote_id=? AND decision IN ('核准','附條件核准')"
                                                   " AND COALESCE(TRIM(note),'')=''", (q["id"],)).fetchone():
-            miss += 1
+            miss.append(f"{q['case_no']} v{q['version']}")
     add("例外報價缺核准意見", miss, "請核准人補充說明（新規則已強制填寫，舊資料需補）")
-    left = conn.execute("SELECT COUNT(*) FROM staff WHERE active=0 AND username IS NOT NULL").fetchone()[0]
-    add("離職人員仍有帳號", left, "已開通 → 停權")
-    cross = conn.execute("SELECT COUNT(*) FROM (SELECT lower(email) e FROM staff WHERE active=1 AND email IS NOT NULL"
-                         " GROUP BY lower(email) HAVING COUNT(DISTINCT tenant_id)>1)").fetchone()[0]
-    add("跨公司共用同一信箱", cross, "公司管理 → 修正人員信箱（避免跨公司登入混淆）")
-    bad_owner = conn.execute("SELECT COUNT(*) FROM cases c WHERE c.owner IS NOT NULL AND c.owner!='' AND NOT EXISTS"
-                             " (SELECT 1 FROM staff s WHERE s.tenant_id=c.tenant_id AND s.name=c.owner)").fetchone()[0]
-    add("案件負責人不在同公司名單（隔離檢查）", bad_owner, "前台重新指定負責人")
+    sf, sa = (" AND tenant_id=?", (tenant_id,)) if mine else ("", ())
+    left = conn.execute("SELECT COUNT(*) FROM staff WHERE active=0 AND username IS NOT NULL" + sf, sa).fetchone()[0]
+    add("離職人員仍有帳號", left, "已開通 → 停權", owner="平台" if not mine else "企業")
+    if not mine:        # 跨企業檢查只在平台端做，結果只有筆數
+        cross = conn.execute("SELECT COUNT(*) FROM (SELECT lower(email) e FROM staff WHERE active=1 AND email IS NOT NULL"
+                             " GROUP BY lower(email) HAVING COUNT(DISTINCT tenant_id)>1)").fetchone()[0]
+        add("跨公司共用同一信箱", cross, "公司管理 → 修正人員信箱（避免跨公司登入混淆）", owner="平台")
+    add("案件負責人不在同公司名單（隔離檢查）",
+        nos("SELECT c.case_no FROM cases c WHERE c.owner IS NOT NULL AND c.owner!='' AND NOT EXISTS"
+            " (SELECT 1 FROM staff s WHERE s.tenant_id=c.tenant_id AND s.name=c.owner)"),
+        "案件頁重新指定負責人", owner="平台" if not mine else "企業")
     return rows
