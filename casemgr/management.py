@@ -258,12 +258,24 @@ def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict
                         "原因": f"{a['title']}（{a['owner']}，逾期 {a['逾期天數']} 天）", "金額": a["impact"] or 0,
                         "期限": a["due_on"], "負責主管": a["created_by"], "建議行動": "確認處理方式或改派",
                         "處理頁": "案件頁", "嚴重度": 4})
-    sup = {r["id"]: r["supervisor"] for r in conn.execute("SELECT id, supervisor FROM cases WHERE tenant_id=?", (tenant_id,))}
+    mgr = conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務主管' AND active=1 ORDER BY id LIMIT 1",
+                       (tenant_id,)).fetchone()
+    mgr = mgr["name"] if mgr else "業務主管"
+    sup = {r["id"]: r["supervisor"] or mgr for r in conn.execute("SELECT id, supervisor FROM cases WHERE tenant_id=?",
+                                                                 (tenant_id,))}
+    # 逾期的查核（可疑來信）與逾期的人工核對：主管要先處理
+    from .dashboards import _todos
+    for t in _todos(conn, cfg, tenant_id, as_of):
+        if t["分類"] == "逾期" and t["事件"] in ("可疑來信", "人工核對"):
+            out.append({"case_id": t["case_id"], "類型": "查核逾期" if t["事件"] == "可疑來信" else "核對逾期",
+                        "案號": t["案號"], "客戶": t["客戶"], "原因": f"{t['原因']}（{t['責任人']}，逾期 {t['逾期天數']} 天）",
+                        "金額": case_amount(conn, t["case_id"]), "期限": t["期限"], "負責主管": sup.get(t["case_id"], mgr),
+                        "建議行動": t["下一步"], "處理頁": t["處理頁"], "嚴重度": 3})
     for s in risk_signals(conn, cfg, tenant_id, as_of):
         if s["嚴重度"] < 2 and me["role"] == "總經理":
             continue
         out.append({"case_id": s["case_id"], "類型": s["訊號"], "案號": s["案號"], "客戶": s["客戶"], "原因": s["原因"],
-                    "金額": s["金額"] or 0, "期限": s.get("期限", ""), "負責主管": sup.get(s["case_id"]) or "業務主管",
+                    "金額": s["金額"] or 0, "期限": s.get("期限", ""), "負責主管": sup.get(s["case_id"], mgr),
                     "建議行動": s["建議"], "處理頁": "案件頁", "嚴重度": s["嚴重度"]})
     return sorted(out, key=lambda r: (-r["嚴重度"], -(r["金額"] or 0), r["期限"] or "9999"))
 
