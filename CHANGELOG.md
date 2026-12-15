@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **11:28** — **前台第四輪試用改善（第一批）：測試／示範案件預設排除於業績與預估成交、可切換納入並標示；案件頁標記測試案件；有效報價與預估成交口徑對照與金額依據；未提供預算不記為 0；預算與報價差額倍數提示；審核摘要列毛利與標準差距、預算對照；舊版報價不再列待核准；報價狀態異動紀錄** — Claude (`6c90c32`)
+  - 異動檔案：`casemgr/case_page.py`, `casemgr/dashboards.py`, `casemgr/datascope.py`, `casemgr/db.py`, `casemgr/insights.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/performance.py`, `casemgr/pricing.py`, `casemgr/quotes.py`, `casemgr/todo_ui.py`, `casemgr/weekly.py`, `casemgr/workspace.py`, `tests/test_round4.py`
 - **10:24** — **前台第三輪與後台第一輪試用改善：角色主按鈕、待辦分列、未提供預算報價、複合風險與升級門檻、授權介入、合約對帳、員工永久ID改名、停用影響預覽、匯入逐列檢查、後台總覽／維運／稽核／權限分級** — Claude (`f2f5fd2`)
   - 異動檔案：`casemgr/admin_ops.py`, `casemgr/admins.py`, `casemgr/assignments.py`, `casemgr/case_page.py`, `casemgr/contacts.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/team.py`, `casemgr/todo_ui.py`, `casemgr/todos.py`, `casemgr/workspace.py`, `scripts/sync_weekly_report.py`, `tests/test_round3.py`
 - **09:44** — **週報比較期間標示修正** — Claude (`2470f39`)
