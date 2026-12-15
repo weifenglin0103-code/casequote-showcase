@@ -109,8 +109,10 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
         if c["needs_review"]:
             vd = date.fromisoformat(c["verify_due"]) if c["verify_due"] else None
             st = ("已逾期" if vd < as_of else "今天到期" if vd == as_of else "已排定") if vd else "待處理"
-            add(c, "人工核對", vd or "", st,
-                f"{c['review_note'] or '歸案待確認'}（目前為暫定負責人，正式負責人待主管核對）",
+            mgr = c["supervisor"] or (conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務主管' AND active=1"
+                                                   " ORDER BY id LIMIT 1", (tenant_id,)).fetchone() or {"name": None})["name"]
+            add({**dict(c), "case_id": c["id"], "owner": mgr or c["owner"]}, "人工核對", vd or "", st,
+                f"{c['review_note'] or '歸案待確認'}（暫定負責人 {c['owner'] or '未指定'}，正式負責人待主管核對）",
                 "主管確認新舊案與窗口後指定正式負責人" + ("" if vd else "；請先設定核對期限"))
         if not c["contact_email"]:
             add(c, "電話待辦", "", "待處理", "沒有登記信箱，不可寄信", "以電話補齊資料並登記信箱")
