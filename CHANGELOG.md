@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **11:35** — **後台第二輪試用改善（第二批）：修正公司總覽已開通／待開通一律為 0（帳號狀態值寫錯）並加合計列；帳號統計核對列出差額來源（已離職仍啟用、未關聯公司、跨公司信箱）；服務與收信分為正常／設定不完整／異常／未檢查；後台首頁「需要處理」清單；上線健檢逐項列結果，未執行標為未檢查；前後台固定顯示環境與實際寄信模式，切換寄信模式前說明影響** — Claude (`2991c2b`)
+  - 異動檔案：`casemgr/admin_ops.py`, `casemgr/app_settings.py`, `casemgr/login_page.py`, `casemgr/runtime.py`, `casemgr/workspace.py`, `tests/test_round4_admin.py`
 - **11:28** — **前台第四輪試用改善（第一批）：測試／示範案件預設排除於業績與預估成交、可切換納入並標示；案件頁標記測試案件；有效報價與預估成交口徑對照與金額依據；未提供預算不記為 0；預算與報價差額倍數提示；審核摘要列毛利與標準差距、預算對照；舊版報價不再列待核准；報價狀態異動紀錄** — Claude (`6c90c32`)
   - 異動檔案：`casemgr/case_page.py`, `casemgr/dashboards.py`, `casemgr/datascope.py`, `casemgr/db.py`, `casemgr/insights.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/performance.py`, `casemgr/pricing.py`, `casemgr/quotes.py`, `casemgr/todo_ui.py`, `casemgr/weekly.py`, `casemgr/workspace.py`, `tests/test_round4.py`
 - **10:24** — **前台第三輪與後台第一輪試用改善：角色主按鈕、待辦分列、未提供預算報價、複合風險與升級門檻、授權介入、合約對帳、員工永久ID改名、停用影響預覽、匯入逐列檢查、後台總覽／維運／稽核／權限分級** — Claude (`f2f5fd2`)
