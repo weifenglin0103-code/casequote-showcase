@@ -136,7 +136,7 @@ def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit, me)
     TU.contact_links(info, "cv_links")
     from .deal_score import score_case
     sc = score_case(conn, cfg, tid, case["id"], today)
-    st.markdown(f"**成交機率** {sc['score']}%（{sc['level']}，規則估算）")
+    st.markdown(f"**成交機率** {sc['score']}%（{sc['level']}，規則估算，以 {today} 資料計算）")   # M4-07
     st.caption("；".join(sc["factors"]))
     tips = _score_tips(conn, cfg, tid, case, sc)
     if tips:

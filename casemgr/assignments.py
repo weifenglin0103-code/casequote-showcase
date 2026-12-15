@@ -57,6 +57,54 @@ def create(conn, tenant_id: int, case_id: Optional[int], kind: str, title: str, 
     return cur.lastrowid
 
 
+DUE_CHOICES = (("今天", 0), ("明天", 1), ("3 天內", 3), ("一週內", 7))
+
+
+def due_choices(as_of: date, severity: int = 2) -> list[tuple[str, date]]:
+    """依急迫程度給期限選項（M4-10）：嚴重度高的預設今天或明天；主管仍可改成任何日期。"""
+    from datetime import timedelta
+    order = DUE_CHOICES if severity >= 3 else DUE_CHOICES[1:] + DUE_CHOICES[:1]
+    return [(f"{label}（{(as_of + timedelta(days=d)).isoformat()}）", as_of + timedelta(days=d)) for label, d in order]
+
+
+def open_for_case(conn, tenant_id: int, case_id: int) -> list[dict]:
+    """同案未結的交辦與風險（M4-11）：送出前先列出，避免重複交辦。"""
+    return [dict(r) for r in conn.execute(
+        "SELECT id, kind, title, owner, due_on, status FROM assignments WHERE tenant_id=? AND case_id=? AND status!='已結案'"
+        " ORDER BY due_on", (tenant_id, case_id))]
+
+
+def amend(conn, tenant_id: int, aid: int, actor: str, role: str, note: str, due: Optional[date] = None) -> None:
+    """補充既有交辦（M4-11）：追加說明、必要時調整期限，留下紀錄，不另開一筆。"""
+    if role not in MANAGER_ROLES:
+        raise CaseError("只有業務主管或總經理可以補充交辦")
+    a = get(conn, tenant_id, aid)
+    if a["status"] == "已結案":
+        raise CaseError("這筆已結案，請另建新的交辦")
+    if not (note or "").strip():
+        raise CaseError("請填寫補充內容")
+    detail = ((a["detail"] or "") + f"\n[{actor} 補充] {note.strip()}").strip()[:1000]
+    conn.execute("UPDATE assignments SET detail=?" + (", due_on=?" if due else "") + " WHERE id=?",
+                 (detail, due.isoformat(), aid) if due else (detail, aid))
+    _log(conn, aid, actor, "補充", note.strip()[:200] + (f"；期限改為 {due}" if due else ""))
+    log_event(conn, tenant_id, a["case_id"], "補充交辦", actor, assignment=aid)
+    conn.commit()
+
+
+def draft_text(item: dict, due: date) -> dict:
+    """交辦文字草稿（M4-12）：依決策事項整理工作內容、預期成果與回報期限，送出前可改。"""
+    kind = item.get("類型", "")
+    goal = {"案件停滯": "說明停滯原因並排定下次聯絡日", "未排跟進": "排定下次跟進日並記錄聯絡目的",
+            "高價值複合風險": "回報客戶最新狀況、預算與決策時程，並排定下次聯絡",
+            "大額報價即將失效": "向客戶確認意願，必要時準備續報", "重要客戶久未聯絡": "安排關係維護聯絡並記錄結果",
+            "高風險標記": "說明風險處理進度與需要的支援", "查核逾期": "向登記窗口電話核實可疑來信並回報結果",
+            "成本缺漏": "補齊報價成本後重新送審"}.get(kind, "處理並回報結果")
+    title = f"{goal}"
+    detail = (f"事項：{item.get('原因', '')}\n預期成果：{goal}\n回報期限：{due.isoformat()}"
+              + (f"\n影響金額：NT$ {int(item['金額']):,}（{item.get('金額意義', '')}）" if item.get("金額") else ""))
+    return {"title": title[:200], "detail": detail[:1000]}
+
+
 def ask_help(conn, tenant_id: int, case_id: int, actor: str, question: str, due: date,
              today: Optional[date] = None) -> int:
     """業務向主管求助：帶入案號、問題與需要回覆的期限；主管回覆後即結案，業務在案件頁看得到回覆。"""

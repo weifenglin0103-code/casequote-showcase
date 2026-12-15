@@ -158,7 +158,7 @@ def test_escalation_carries_history(conn):
     AS.review(conn, tid, aid, "主管B", "業務主管", False, "請附核實時間")
     d = next(x for x in M.decision_list(conn, CFG, tid, {**GM, "tenant_id": tid}, TODAY + timedelta(days=3))
              if x["類型"] == "風險逾期升級")
-    assert d["層級"] == "待總經理決策" and "退回補充" in d["歷程"] and "裁決" in d["建議行動"]     # G-04、G-15
+    assert d["層級"] == "重大異常" and "退回補充" in d["歷程"] and "裁決" in d["建議行動"]     # G-04、G-15
 
 
 def test_batch_due_and_intentional_open(conn):

@@ -408,7 +408,7 @@ def risk_signals(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000
 
 ACTION_OF = {  # 訊號 → （按鈕文字, 處理頁, 案件頁定位區塊）
     "負責人待核對": ("指定負責人", "案件頁", "分工"), "未分派": ("指定負責人", "案件頁", "分工"),
-    "查核逾期": ("查核來信", "需求確認與補件", ""), "核對逾期": ("指定負責人", "案件頁", "分工"),
+    "查核逾期": ("查核來信", "需求確認與補件", ""), "待查核來信": ("查核來信", "需求確認與補件", ""), "核對逾期": ("指定負責人", "案件頁", "分工"),
     "案件停滯": ("要求回報", "案件頁", "交辦"), "高風險標記": ("檢視風險", "案件頁", "交辦"),
     "大額報價即將失效": ("要求回報", "案件頁", "交辦"), "重要客戶久未聯絡": ("要求回報", "案件頁", "交辦"),
     "成本缺漏": ("補齊成本", "報價試算", ""), "待我核准": ("審核報價", "核准與寄送", ""),
@@ -416,6 +416,8 @@ ACTION_OF = {  # 訊號 → （按鈕文字, 處理頁, 案件頁定位區塊）
     "高價值複合風險": ("要求回報", "案件頁", "交辦"), "未排跟進": ("要求排定跟進", "案件頁", "交辦"),
 }
 GM_ONLY = ("待我核准", "風險逾期升級")
+GM_TIERS = ("待我核准", "重大異常", "主管處理中", "僅供關注")
+GM_OPTIONS = ("要求查核", "交辦主管", "持續追蹤")
 WATCH = ("高價值複合風險", "未排跟進", "高風險標記", "大額報價即將失效", "重要客戶久未聯絡", "營收集中", "業績進度落後", "案件停滯", "成本缺漏")
 
 
@@ -448,6 +450,11 @@ def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict
                     "建議行動": "需總經理裁決：延長期限、改派負責人或放棄此案", "歷程": steps, "嚴重度": 4})
     from .dashboards import _todos
     for t in _todos(conn, cfg, tenant_id, as_of):
+        if t["事件"] == "可疑來信" and t["分類"] != "逾期":      # 尚未逾期的待查核來信也列出（M4-08）
+            out.append({"case_id": t["case_id"], "類型": "待查核來信", "案號": t["案號"], "客戶": t["客戶"],
+                        "原因": f"{t['原因']}（{t['責任人']}，收信 {t['期限'] or '日期不明'}，尚未逾期）",
+                        "金額": case_amount(conn, t["case_id"]), "期限": t["期限"], "負責主管": sup.get(t["case_id"], mgr),
+                        "建議行動": t["下一步"], "嚴重度": 2})
         if t["分類"] == "逾期" and t["事件"] in ("可疑來信", "人工核對"):
             out.append({"case_id": t["case_id"], "類型": "查核逾期" if t["事件"] == "可疑來信" else "核對逾期",
                         "案號": t["案號"], "客戶": t["客戶"], "原因": f"{t['原因']}（{t['責任人']}，逾期 {t['逾期天數']} 天）",
@@ -473,18 +480,162 @@ def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict
         d["追蹤"] = "；".join(tracking.get(d["case_id"], [])) if d["case_id"] else ""
         d.setdefault("歷程", "")
         d["關聯交辦數"] = len(tracking.get(d["case_id"], [])) if d["case_id"] else 0
-        if is_gm:
-            d["層級"] = "待總經理決策" if d["類型"] in GM_ONLY else "僅供關注" if d["類型"] in WATCH else "主管處理中"
+        d["金額意義"] = amount_meaning(conn, d)
+        if is_gm:     # 總經理首頁分「待我核准」「重大異常」「主管處理中」（G4 介面重點）
+            d["層級"] = ("待我核准" if d["類型"] == "待我核准" else "重大異常" if d["類型"] in GM_ONLY
+                       else "僅供關注" if d["類型"] in WATCH else "主管處理中")
             if d["層級"] == "主管處理中":
                 esc = escalation(d, as_of, last_by_case.get(d["case_id"], ""))
                 d["升級"] = esc
                 if esc["建議升級"]:
-                    d["層級"] = "待總經理決策"
+                    d["層級"] = "重大異常"
                     d["原因"] += "（已達升級門檻）"
+            if d["層級"] == "重大異常":     # 重大案件的決策選項（G4-03）
+                d["決策選項"] = list(GM_OPTIONS)
         else:
             d["層級"] = "待我核准" if d["類型"] == "待我核准" else "待我處理"
-    rank = {"待總經理決策": 0, "待我核准": 0, "待我處理": 1, "主管處理中": 2, "僅供關注": 3}
+    rank = {"待我核准": 0, "重大異常": 0, "待我處理": 1, "主管處理中": 2, "僅供關注": 3}
     return sorted(out, key=lambda r: (rank[r["層級"]], -r["嚴重度"], -(r["金額"] or 0), r["期限"] or "9999"))
+
+
+def amount_meaning(conn, d: dict) -> str:
+    """決策項目金額代表什麼（M4-14、G4-02）：報價、客戶預算或影響金額，不混為一談。"""
+    if not d.get("金額"):
+        return "無金額"
+    if d["類型"] == "待我核准":
+        return "本版報價含稅"
+    if d["類型"] in ("風險逾期升級",):
+        return "交辦登記的影響金額"
+    if d["類型"] in ("營收集中",):
+        return "近 12 個月成交含稅"
+    if d["類型"] == "業績進度落後":
+        return "距目標差額"
+    if "以客戶預算估" in (d.get("原因") or ""):
+        return "客戶預算（未報價，非成交金額）"
+    if d.get("case_id"):
+        return "最新報價含稅（" + amount_basis(conn, d["case_id"]) + "）"
+    return "影響金額"
+
+
+def merge_by_case(items: list[dict]) -> list[dict]:
+    """同案多個決策事項合併成一筆（M4-06、G4-13），保留每個待辦原因；金額取最大一筆、不加總，避免重複計算（G4-17）。
+    待核准的報價依版本各自一筆，不與其他事項合併。"""
+    out, idx = [], {}
+    for d in items:
+        cid = d.get("case_id")
+        if not cid or d["類型"] == "待我核准":
+            out.append({**d, "事項": [f"{d['類型']}：{d['原因']}"], "項目數": 1})
+            continue
+        if cid not in idx:
+            idx[cid] = len(out)
+            out.append({**d, "事項": [f"{d['類型']}：{d['原因']}"], "項目數": 1, "類型清單": [d["類型"]]})
+            continue
+        m = out[idx[cid]]
+        m["事項"].append(f"{d['類型']}：{d['原因']}")
+        m["項目數"] += 1
+        m.setdefault("類型清單", [m["類型"]]).append(d["類型"])
+        if (d["金額"] or 0) > (m["金額"] or 0):
+            m["金額"], m["金額意義"] = d["金額"], d.get("金額意義", m.get("金額意義"))
+        if d.get("期限") and (not m.get("期限") or d["期限"] < m["期限"]):
+            m["期限"] = d["期限"]
+        m["嚴重度"] = max(m["嚴重度"], d["嚴重度"])
+    for m in out:
+        if m["項目數"] > 1:
+            m["原因"] = f"{m['項目數']} 項：" + "；".join(m["事項"])
+            m["類型"] = "、".join(dict.fromkeys(m["類型清單"]))
+    return out
+
+
+def count_summary(items: list[dict]) -> dict:
+    """待辦筆數與去重後的案件數分開統計（M4-13）。"""
+    cases = {d["case_id"] for d in items if d.get("case_id")}
+    return {"事項筆數": len(items), "案件數": len(cases), "非案件事項": sum(1 for d in items if not d.get("case_id"))}
+
+
+def risk_amount(items: list[dict]) -> dict:
+    """重大風險涉及金額（G4-17）：同案只算一次（取最大），並列出估算依據。"""
+    per: dict = {}
+    for d in items:
+        if d.get("case_id") and d.get("金額"):
+            if d["金額"] > per.get(d["case_id"], (0, ""))[0]:
+                per[d["case_id"]] = (d["金額"], d.get("金額意義", ""))
+    basis: dict = {}
+    for amt, why in per.values():
+        basis[why] = basis.get(why, 0) + amt
+    raw = sum(d.get("金額") or 0 for d in items if d.get("case_id"))
+    return {"去重金額": sum(a for a, _ in per.values()), "未去重加總": raw, "案件數": len(per), "依據": basis}
+
+
+# ---------- 經營預測與成效（G4-10、G4-11、G4-12、G4-15） ----------
+def forecast_completeness(conn, cfg, tenant_id: int, as_of: date) -> dict:
+    """預測完整度：進行中案件中缺報價、缺預計成交日、缺成交機率依據的比例。"""
+    rows = conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE))
+                        + DS.real_sql(), (tenant_id, *ACTIVE)).fetchall()
+    n = len(rows)
+    no_q = [r for r in rows if not case_amount(conn, r["id"])]
+    no_d = [r for r in rows if not r["expected_close_on"]]
+    from .deal_score import score_case
+    no_p = [r for r in rows if not score_case(conn, cfg, tenant_id, r["id"], as_of)["factors"]]
+    pct = lambda xs: round(len(xs) / n * 100) if n else None  # noqa: E731
+    complete = [r for r in rows if r not in no_q and r not in no_d and r not in no_p]
+    return {"進行中": n, "缺報價": len(no_q), "缺報價%": pct(no_q), "缺預計成交日": len(no_d), "缺預計成交日%": pct(no_d),
+            "缺機率依據": len(no_p), "缺機率依據%": pct(no_p), "完整": len(complete),
+            "完整度%": pct(complete) if n else None,
+            "缺漏案件": [{"case_id": r["id"], "案號": r["case_no"], "客戶": r["company_name"],
+                      "缺少": "、".join(x for x, ok in (("報價", r in no_q), ("預計成交日", r in no_d),
+                                                     ("機率依據", r in no_p)) if ok)}
+                     for r in rows if r not in complete]}
+
+
+def followup_rate(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000_000) -> dict:
+    """高價值案件已排定下次跟進的比例（G4-11）：金額取報價，沒有報價取客戶預算。"""
+    rows = conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE))
+                        + DS.real_sql(), (tenant_id, *ACTIVE)).fetchall()
+    big = [r for r in rows if (case_amount(conn, r["id"]) or _budget_value(conn, cfg, tenant_id, r["id"]) or 0) >= big_amount]
+    done = [r for r in big if r["next_followup_on"] and r["next_followup_on"] >= as_of.isoformat()]
+    return {"高價值案件": len(big), "已排跟進": len(done), "占比%": round(len(done) / len(big) * 100) if big else None,
+            "門檻": big_amount, "未排": [{"case_id": r["id"], "案號": r["case_no"], "客戶": r["company_name"],
+                                     "負責": r["owner"] or ""} for r in big if r not in done]}
+
+
+FUNNEL = (("草稿／待送審", ("待送核",)), ("審核中", ("待加簽",)), ("已核准", ("已核准",)), ("已寄出", ("已寄出",)))
+
+
+def quote_funnel(conn, tenant_id: int) -> list[dict]:
+    """報價漏斗（G4-12）：每案只取最新一版，依狀態分階段；簽約另列。金額為含稅。"""
+    latest = conn.execute(
+        "SELECT q.*, c.stage FROM quotes q JOIN cases c ON c.id=q.case_id WHERE c.tenant_id=? AND q.status!='作廢'"
+        + DS.real_sql("c") + " AND q.version=(SELECT MAX(version) FROM quotes q2 WHERE q2.case_id=q.case_id"
+        " AND q2.status!='作廢')", (tenant_id,)).fetchall()
+    out = []
+    for label, sts in FUNNEL:
+        rows = [q for q in latest if q["status"] in sts and q["stage"] not in (WON, LOST)]
+        out.append({"階段": label, "件數": len(rows), "含稅金額": sum(int(q["total_incl_tax"]) for q in rows)})
+    won = [q for q in latest if q["stage"] == WON]
+    out.append({"階段": "簽約", "件數": len(won), "含稅金額": sum(int(q["total_incl_tax"]) for q in won)})
+    return out
+
+
+def assignment_effect(conn, tenant_id: int, as_of: date, days: int = 90) -> dict:
+    """交辦成效（G4-14、G4-15）：完成率、逾期率、平均回報天數與各負責人處理情形。"""
+    since = (as_of - timedelta(days=days)).isoformat()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM assignments WHERE tenant_id=? AND created_at>=?",
+                                          (tenant_id, since))]
+    n = len(rows)
+    closed = [r for r in rows if r["status"] == "已結案"]
+    late = [r for r in rows if (r["reported_at"] or r["closed_at"] or as_of.isoformat())[:10] > r["due_on"]]
+    rep = [(date.fromisoformat(r["reported_at"][:10]) - date.fromisoformat(r["created_at"][:10])).days
+           for r in rows if r["reported_at"]]
+    per: dict = {}
+    for r in rows:
+        p = per.setdefault(r["owner"], {"負責人": r["owner"], "交辦": 0, "已結案": 0, "逾期": 0, "進行中": 0})
+        p["交辦"] += 1
+        p["已結案"] += r["status"] == "已結案"
+        p["進行中"] += r["status"] == "進行中"
+        p["逾期"] += r in late
+    return {"期間": f"近 {days} 天", "交辦數": n, "完成率%": round(len(closed) / n * 100) if n else None,
+            "逾期率%": round(len(late) / n * 100) if n else None,
+            "平均回報天數": round(sum(rep) / len(rep), 1) if rep else None, "負責人": list(per.values())}
 
 
 # ---------- 團隊 ----------
