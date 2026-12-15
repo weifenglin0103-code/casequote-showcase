@@ -250,7 +250,7 @@ def test_weekly_compare_same_weekdays_and_notes(conn):
     r2 = W.meeting_report(conn, CFG, tid, date(2026, 10, 12), TODAY)
     diff = W.compare_versions(r1, r2)                                                            # M-18
     assert diff and any(d["區塊"] == "本期數字" for d in diff)
-    assert "台北時間" in r1["cutoff"]                                                              # M-13、G-13
+    assert "台北時間" in r1["cutoff"] and r1["prev"] == "2026-10-05 ～ 2026-10-07（上週同期）"                                                              # M-13、G-13
 
 
 # ---------- 延伸 ----------

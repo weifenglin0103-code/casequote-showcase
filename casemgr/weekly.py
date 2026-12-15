@@ -41,7 +41,8 @@ def taipei_now() -> str:
 def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Optional[date] = None,
                    compare: str = "上週同期", demo_date: Optional[date] = None) -> dict:
     as_of = as_of or end
-    ps, pe = compare_period(start, end, compare)
+    cmp_mode = compare
+    ps, pe = compare_period(start, end, cmp_mode)
     base = weekly_report(conn, cfg, tenant_id, start, end)
     prev = weekly_report(conn, cfg, tenant_id, ps, pe)
     cur_w, prev_w = _period_won(conn, tenant_id, start, end), _period_won(conn, tenant_id, ps, pe)
@@ -85,7 +86,7 @@ def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Opt
     help_needed = [t for t in base["todos"] if t["事件"] in ("人工核對", "報價核准", "交辦待複核", "風險待複核")]
     return {
         "tenant": base["tenant"], "start": start.isoformat(), "end": end.isoformat(),
-        "prev": f"{ps} ～ {pe}（{compare}）", "cutoff": taipei_now(),
+        "prev": f"{ps} ～ {pe}（{cmp_mode if (end - start).days < 7 else '前一等長期間'}）", "cutoff": taipei_now(),
         "basis": f"展示模擬日期 {demo_date}" if demo_date else f"今天 {as_of}",
         "sections": [
             {"title": "本期與上期比較", "type": "事實", "rows": compare},
