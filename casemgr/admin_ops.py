@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from .auth import ACTIVE as ACC_ACTIVE, PENDING as ACC_PENDING
 from .cases import CaseError, log_event
 
 def syslog(conn, kind: str, actor: str, **detail) -> None:
@@ -160,7 +161,8 @@ def tenant_impact(conn, tenant_id: int, as_of: Optional[date] = None) -> dict:
     act = ",".join(f"'{x}'" for x in ACTIVE)
     n = lambda sql: conn.execute(sql, (tenant_id,)).fetchone()[0]  # noqa: E731
     return {"在職人員": n("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1"),
-            "已開通帳號": n("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1 AND account_status='active'"),
+            "已開通帳號": conn.execute("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1 AND account_status=?",
+                                     (tenant_id, ACC_ACTIVE)).fetchone()[0],
             "進行中案件": n(f"SELECT COUNT(*) FROM cases WHERE tenant_id=? AND stage IN ({act})"),
             "待核准報價": n("SELECT COUNT(*) FROM quotes q JOIN cases c ON c.id=q.case_id WHERE c.tenant_id=? AND q.status='待核准'"),
             "未結交辦": n("SELECT COUNT(*) FROM assignments WHERE tenant_id=? AND status!='已結案'"),
@@ -260,24 +262,159 @@ def set_sheets_sync(conn, code: str, on: bool, actor: str) -> list[str]:
     return codes
 
 
-# ---------- 總覽（A-01） ----------
-def overview(conn) -> dict:
+# ---------- 總覽（A-01、A2-01、A2-02） ----------
+# 服務狀態四級：正常／設定不完整／異常／未檢查。「未解除異常 0 件」不代表全部正常（A2-02）
+SERVICE_STATES = ("正常", "設定不完整", "異常", "未檢查")
+
+
+def _state(check: dict, configured: Optional[bool] = True, missing: str = "") -> dict:
+    """把最近一次檢查與設定狀態合成四級狀態；沒設定就是「設定不完整」，不會因為沒有異常就算正常。"""
+    if configured is False:
+        return {**check, "狀態": "設定不完整", "結果": missing or "缺少必要設定"}
+    if check["狀態"] == "失敗":
+        return {**check, "狀態": "異常"}
+    return check
+
+
+def account_counts(conn, tenant_id: int) -> dict:
+    """單一公司的帳號統計；與「已開通」「待開通」分頁同一個條件（帳號狀態），另列已離職仍有帳號的人。"""
+    q = lambda sql, *a: conn.execute(sql, (tenant_id, *a)).fetchone()[0]  # noqa: E731
+    return {"在職": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1"),
+            "已開通": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1 AND username IS NOT NULL"
+                       " AND account_status=?", ACC_ACTIVE),
+            "待開通": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND username IS NOT NULL AND account_status=?",
+                       ACC_PENDING),
+            "已開通但已離職": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=0 AND username IS NOT NULL"
+                            " AND account_status=?", ACC_ACTIVE)}
+
+
+def account_reconcile(conn) -> dict:
+    """帳號統計核對（A2-01）：「已開通」分頁的名單逐筆對到公司；列出未關聯公司、跨公司同信箱、已離職仍啟用的帳號，
+    並說明清單筆數與公司合計的差額從哪裡來。"""
+    from .auth import list_accounts
+    listed = list_accounts(conn, ACC_ACTIVE)
+    tids = {r["id"] for r in conn.execute("SELECT id FROM tenants")}
+    orphan = [dict(r) for r in conn.execute(
+        "SELECT id AS staff_id, tenant_id, name, username FROM staff WHERE username IS NOT NULL AND account_status=?"
+        " AND tenant_id NOT IN (SELECT id FROM tenants)", (ACC_ACTIVE,))]
+    per = {t: account_counts(conn, t)["已開通"] for t in tids}
+    total = sum(per.values())
+    left = [{"帳號": r["username"], "姓名": r["name"], "公司": r["tenant_name"], "原因": "員工已離職或停用，但帳號仍為啟用"}
+            for r in listed if not r["active"]]
+    left += [{"帳號": o["username"], "姓名": o["name"], "公司": f"（找不到公司 #{o['tenant_id']}）",
+              "原因": "未關聯任何現有公司"} for o in orphan]
+    dup = [dict(r) for r in conn.execute(
+        "SELECT LOWER(email) AS 信箱, COUNT(DISTINCT tenant_id) AS 公司數, GROUP_CONCAT(name, '、') AS 姓名 FROM staff"
+        " WHERE email IS NOT NULL AND email!='' AND username IS NOT NULL GROUP BY LOWER(email) HAVING COUNT(DISTINCT tenant_id)>1")]
+    n_list = len(listed) + len(orphan)
+    diff = n_list - total
+    if diff == 0 and not dup:
+        note = f"已開通名單 {n_list} 筆，與各公司合計 {total} 筆一致"
+    else:
+        note = (f"已開通名單 {n_list} 筆，各公司合計 {total} 筆，差 {diff} 筆" if diff else
+                f"已開通名單與各公司合計一致（{total} 筆）") + (f"；另有 {len(dup)} 個信箱跨公司使用" if dup else "")
+    return {"名單筆數": n_list, "公司合計": total, "差額": diff, "說明": note, "差額明細": left,
+            "跨公司信箱": dup, "一致": diff == 0 and not dup}
+
+
+def service_states(conn, configured: Optional[dict] = None) -> dict:
+    """全系統服務的四級狀態。configured：{"Supabase": bool, "Gemini": bool, ...}，由畫面依 Secrets 判斷後傳入；
+    未傳入的服務只看檢查紀錄。"""
+    configured = configured or {}
+    miss = {"Supabase": "Secrets 未設定 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY",
+            "帳號同步": "需要先設定 Supabase", "Gemini": "Secrets 未設定 GEMINI_API_KEY",
+            "備份還原演練": "需要先設定 Supabase 才能下載備份"}
+    return {s: _state(last_check(conn, s), configured.get(s, True), miss[s]) for s in miss}
+
+
+def mailbox_state(conn, tenant_id: int, code: str, mailboxes=None) -> dict:
+    """公司收信狀態：Secrets 沒帳密＝設定不完整；後台關閉＝已關閉；其餘依最近一次測試（A2-02）。"""
+    from . import app_settings as AS
+    chk = last_check(conn, "收信", tenant_id)
+    if mailboxes is not None:
+        raw = mailboxes.get(code) if hasattr(mailboxes, "get") else None
+        if not (raw and raw.get("user") and raw.get("app_password")):
+            return _state(chk, False, f"Secrets 缺少 [mailboxes.{code}] 的 user 與 app_password")
+        if AS.get(conn, "mailbox_on", tenant_id, "1") != "1":
+            return {**chk, "狀態": "已關閉", "結果": "已在後台關閉收信"}
+    return _state(chk)
+
+
+def overview(conn, configured: Optional[dict] = None, mailboxes=None) -> dict:
     tenants = [dict(r) for r in conn.execute("SELECT id, code, name FROM tenants ORDER BY id")]
     rows = []
     for t in tenants:
         tid = t["id"]
         q = lambda sql: conn.execute(sql, (tid,)).fetchone()[0]  # noqa: E731
+        ac = account_counts(conn, tid)
         rows.append({"公司": f"{t['name']}（{t['code']}）",
-                     "在職": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1"),
-                     "已開通": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND active=1 AND account_status='active'"),
-                     "待開通": q("SELECT COUNT(*) FROM staff WHERE tenant_id=? AND account_status='pending'"),
+                     "在職": ac["在職"], "已開通": ac["已開通"], "待開通": ac["待開通"],
                      "案件": q("SELECT COUNT(*) FROM cases WHERE tenant_id=?"),
                      "未結交辦": q("SELECT COUNT(*) FROM assignments WHERE tenant_id=? AND status!='已結案'"),
-                     "收信": last_check(conn, "收信", tid)["狀態"],
+                     "收信": mailbox_state(conn, tid, t["code"], mailboxes)["狀態"],
                      "週報同步": "是" if t["code"] in sheets_codes(conn) else "否"})
-    services = {s: last_check(conn, s) for s in ("Supabase", "帳號同步", "Gemini", "備份還原演練")}
-    return {"公司": rows, "服務": services, "未解除異常": len(incidents(conn, True)),
+    if rows:
+        rows.append({"公司": "合計", **{k: sum(r[k] for r in rows) for k in ("在職", "已開通", "待開通", "案件", "未結交辦")},
+                     "收信": "—", "週報同步": "—"})
+    services = service_states(conn, configured)
+    states = [v["狀態"] for v in services.values()] + [r["收信"] for r in rows if r["公司"] != "合計"]
+    summary = {k: states.count(k) for k in SERVICE_STATES}
+    return {"公司": rows, "服務": services, "未解除異常": len(incidents(conn, True)), "狀態統計": summary,
+            "帳號核對": account_reconcile(conn),
             "檢查時間": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
+
+
+def todo_summary(ov: dict) -> list[dict]:
+    """後台首頁「需要處理」：帳號差額、缺設定的公司、未檢查的服務、未解除異常，各附處理入口（A2-01、A2-02）。"""
+    out = []
+    ac = ov["帳號核對"]
+    if not ac["一致"]:
+        out.append({"事項": ac["說明"], "處理": "核對名單", "分頁": "已開通"})
+    miss = [r["公司"] for r in ov["公司"] if r["收信"] == "設定不完整"]
+    if miss:
+        out.append({"事項": f"{len(miss)} 家公司收信設定不完整：{'、'.join(miss)}", "處理": "前往設定", "分頁": "系統狀態"})
+    unchecked = [k for k, v in ov["服務"].items() if v["狀態"] == "未檢查"]
+    if unchecked:
+        out.append({"事項": f"{len(unchecked)} 項服務尚未檢查：{'、'.join(unchecked)}", "處理": "查看服務", "分頁": "系統狀態"})
+    incomplete = [k for k, v in ov["服務"].items() if v["狀態"] == "設定不完整"]
+    if incomplete:
+        out.append({"事項": f"{len(incomplete)} 項服務設定不完整：{'、'.join(incomplete)}", "處理": "查看設定", "分頁": "系統狀態"})
+    bad = [k for k, v in ov["服務"].items() if v["狀態"] == "異常"]
+    if bad or ov["未解除異常"]:
+        out.append({"事項": f"服務異常 {len(bad)} 項、未解除異常紀錄 {ov['未解除異常']} 件", "處理": "查看異常", "分頁": "維運"})
+    return out
+
+
+def launch_checklist(conn, ov: dict, mail_mode: str, env: str, primary_set: bool = False) -> list[dict]:
+    """上線健檢（A2-03）：資料庫、帳號、權限、郵件、AI、排程、備份逐項列出結果與時間；沒執行的一律「未檢查」，
+    不會標為通過。"""
+    from .admins import listing
+
+    def row(item, result, at="", how=""):
+        return {"項目": item, "結果": result, "最後檢查": at, "處理方式": "" if result == "通過" else how}
+    sv = ov["服務"]
+    res = {"正常": "通過", "異常": "未通過", "設定不完整": "未通過", "未檢查": "未檢查"}
+    out = [row("資料庫連線（Supabase）", res[sv["Supabase"]["狀態"]], sv["Supabase"]["最後檢查"], "系統狀態 → 檢查 Supabase"),
+           row("帳號同步", res[sv["帳號同步"]["狀態"]], sv["帳號同步"]["最後檢查"], "系統狀態 → 帳號同步"),
+           row("帳號統計一致", "通過" if ov["帳號核對"]["一致"] else "未通過", ov["檢查時間"], "已開通 → 核對名單")]
+    ok = primary_set or any(a["狀態"] == "已設定密碼" for a in listing(conn))
+    out.append(row("權限：至少一位管理者可登入", "通過" if ok else "未通過", ov["檢查時間"],
+                   "Secrets 設定 CASEMGR_ADMIN_PASSWORD_HASH，或新增管理者並設定密碼"))
+    boxes = [r for r in ov["公司"] if r["公司"] != "合計"]
+    mail_ok = [r["收信"] for r in boxes]
+    out.append(row("公司收信", "通過" if mail_ok and all(s in ("正常", "已關閉") for s in mail_ok) else
+                   ("未檢查" if all(s == "未檢查" for s in mail_ok) else "未通過"), "",
+                   "系統狀態 → 補齊信箱設定並測試收信"))
+    out.append(row("寄信模式", "通過" if mail_mode == "live" else "未檢查", "",
+                   f"目前為「{mail_mode}」：正式上線前切到正式寄出並以測試信箱驗證"))
+    out.append(row("AI（Gemini）", res[sv["Gemini"]["狀態"]], sv["Gemini"]["最後檢查"], "系統狀態 → 測試 Gemini 連線"))
+    sch = schedule_history(conn)
+    out.append(row("排程", "未通過" if any(s["狀態"] == "失敗" for s in sch) else
+                   ("通過" if any(s["上次執行（UTC）"] != "未執行" for s in sch) else "未檢查"), "",
+                   "維運 → 排程執行歷程"))
+    out.append(row("備份還原演練", res[sv["備份還原演練"]["狀態"]], sv["備份還原演練"]["最後檢查"], "維運 → 執行還原演練"))
+    out.append(row("環境標示", "通過" if env == "正式" else "未檢查", "", f"目前為「{env}」環境"))
+    return out
 
 
 # ---------- 雲端持久化對照（A-11） ----------
@@ -405,7 +542,7 @@ def init_progress(conn, cfg, code: str) -> list[dict]:
              ("至少一位業務主管", bool(t and any(p["role"] == "業務主管" for p in t["staff"])), "在人員名單加上業務主管"),
              ("人員有信箱", bool(t and t["staff"] and all(p.get("email") for p in t["staff"])), "補上信箱才能發邀請碼"),
              ("至少一個已開通帳號", bool(row and conn.execute(
-                 "SELECT 1 FROM staff WHERE tenant_id=? AND account_status='active'", (row["id"],)).fetchone()),
+                 "SELECT 1 FROM staff WHERE tenant_id=? AND account_status=?", (row["id"], ACC_ACTIVE)).fetchone()),
               "發邀請碼給主管"),
              ("收信設定", bool(row) and last_check(conn, "收信", row["id"])["狀態"] == "正常", "在「系統狀態」測試收信"),
              ("週報同步", code in sheets_codes(conn), "在「公司管理」開啟週報同步（選用）")]

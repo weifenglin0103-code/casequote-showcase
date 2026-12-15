@@ -76,3 +76,24 @@ def set_mailbox(conn, tenant_id: int, on: bool, folder: str, days: int, minutes:
 
 def auto_fetch_minutes(conn, tenant_id: int, secret_default) -> Optional[str]:
     return get(conn, "mailbox_auto_minutes", tenant_id) or secret_default
+
+
+ENVS = ("正式", "測試", "展示", "維護")
+ENV_COLOR = {"正式": "blue", "測試": "orange", "展示": "violet", "維護": "red"}
+MAIL_EFFECT = {"dryrun": "不會寄出：只存預覽", "test": "只寄到測試信箱，不會寄給客戶", "live": "會寄給真實客戶"}
+
+
+def environment(conn, app_env=None, demo_tools: bool = True) -> dict:
+    """固定顯示的環境與實際寄信模式（A2-09、後台環境識別）。
+    APP_ENV（Secrets）可指定正式／測試／展示；未設定時，示範工具開啟視為展示。維護模式開啟時一律顯示維護。"""
+    import json as _json
+    env = str(app_env or "").strip()
+    if env not in ENVS:
+        env = "展示" if demo_tools else "正式"
+    raw = get(conn, "maintenance", 0)
+    if raw and _json.loads(raw):
+        env = "維護"
+    mode = mail_settings(conn).mode
+    return {"環境": env, "寄信模式": MAIL_MODES.get(mode, mode), "寄信影響": MAIL_EFFECT.get(mode, ""),
+            "色": ENV_COLOR[env], "真實客戶": mode == "live",
+            "標籤": f"{env}環境 · {MAIL_EFFECT.get(mode, MAIL_MODES.get(mode, mode))}"}

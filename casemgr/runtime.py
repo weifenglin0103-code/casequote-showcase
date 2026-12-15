@@ -58,6 +58,12 @@ def demo_tools_enabled() -> bool:
     return demo_flag(secret("DEMO_TOOLS"))
 
 
+def environment(conn) -> dict:
+    """目前環境與寄信模式（畫面固定顯示）。"""
+    from .app_settings import environment as _env
+    return _env(conn, secret("APP_ENV"), demo_tools_enabled())
+
+
 def registration_open() -> bool:
     """公開註冊是否開放：環境變數或 Secrets 的 CASEMGR_REGISTRATION 為 "open" 才開放，未設定一律關閉。"""
     return registration_enabled(secret("CASEMGR_REGISTRATION"))

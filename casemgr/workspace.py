@@ -261,6 +261,8 @@ with st.sidebar:
     with st.container(border=True):
         st.markdown(f"**{tenant['name']}**")
         st.caption(f"{me['name']} · {me['role']}")
+        from casemgr.login_page import env_badge as _env_badge
+        _env_badge(conn)
     _notes = dashboard_pages.D.notifications(conn, CFG, TID, me, WORK_TODAY)
     if _notes:
         with st.container(border=True):

@@ -355,6 +355,7 @@ def _account_list(conn) -> None:
     names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "維運",
              "操作稽核", "管理者"]
     shown = AO.allowed_tabs(me, names)
+    env_badge(conn)
     st.caption(f"權限：{AO.scope_of(me)}（{AO.SCOPES[AO.scope_of(me)]}）" + (f"｜公司 {scope_code}" if scope_code else ""))
     tabs = dict(zip(shown, st.tabs(shown)))
     dummy = st.empty()
@@ -481,21 +482,53 @@ def _invite_tracking(conn, scope_code) -> None:
 
 
 def _admin_overview(conn) -> None:
-    """後台總覽（A-01）：公司、帳號、待辦與服務狀態，附最後檢查時間；未檢查的服務顯示「未檢查」。"""
+    """後台總覽（A-01、A2-01～A2-03）：先列需要處理的事項，再看公司、帳號核對、服務四級狀態與上線健檢。"""
     import pandas as pd
 
     from . import admin_ops as AO
-    ov = AO.overview(conn)
-    st.caption(f"檢查時間：{ov['檢查時間']}｜未解除異常 {ov['未解除異常']} 件")
-    st.dataframe(pd.DataFrame(ov["公司"]), hide_index=True, width="stretch")
-    st.markdown("**服務狀態**（依最近一次實際檢查，不從按鈕存在推論）")
-    st.dataframe(pd.DataFrame([{"服務": k, **v} for k, v in ov["服務"].items()]), hide_index=True, width="stretch")
     from . import app_settings as AS2
-    from .runtime import secret
-    mode = AS2.mail_settings(conn).mode
-    st.caption(f"環境：寄信模式「{AS2.MAIL_MODES.get(mode, mode)}」｜示範工具 "
-               f"{'開啟' if str(secret('DEMO_TOOLS') or 'true').lower() != 'false' else '關閉'}"
-               "｜展示與測試模式只寄到測試信箱，不會寄給客戶")
+    from .runtime import environment, secret
+    sb = bool(secret("SUPABASE_URL") and secret("SUPABASE_SERVICE_ROLE_KEY"))
+    configured = {"Supabase": sb, "帳號同步": sb, "備份還原演練": sb, "Gemini": bool(secret("GEMINI_API_KEY"))}
+    ov = AO.overview(conn, configured, secret("mailboxes") or {})
+    sm = ov["狀態統計"]
+    st.caption(f"檢查時間：{ov['檢查時間']}｜服務與收信：正常 {sm['正常']}、設定不完整 {sm['設定不完整']}、"
+               f"異常 {sm['異常']}、未檢查 {sm['未檢查']}｜未解除異常紀錄 {ov['未解除異常']} 件"
+               "（只反映已記錄的異常，不代表其他服務正常）")
+    todo = AO.todo_summary(ov)
+    st.markdown("**需要處理**")
+    if todo:
+        st.dataframe(pd.DataFrame([{"事項": t["事項"], "處理入口": f"{t['處理']}（{t['分頁']}分頁）"} for t in todo]),
+                     hide_index=True, width="stretch")
+    else:
+        st.success("目前沒有待處理事項。")
+    st.markdown("**公司總覽**（已開通／待開通與分頁同一條件；收信：正常／設定不完整／異常／未檢查／已關閉）")
+    st.dataframe(pd.DataFrame(ov["公司"]), hide_index=True, width="stretch")
+    ac = ov["帳號核對"]
+    (st.caption if ac["一致"] else st.warning)("帳號核對：" + ac["說明"])
+    if ac["差額明細"]:
+        st.dataframe(pd.DataFrame(ac["差額明細"]), hide_index=True, width="stretch")
+    if ac["跨公司信箱"]:
+        st.markdown("跨公司使用同一信箱")
+        st.dataframe(pd.DataFrame(ac["跨公司信箱"]), hide_index=True, width="stretch")
+    st.markdown("**服務狀態**（依最近一次實際檢查與設定，不從按鈕存在推論）")
+    st.dataframe(pd.DataFrame([{"服務": k, **v} for k, v in ov["服務"].items()]), hide_index=True, width="stretch")
+    env = environment(conn)
+    with st.expander("上線健檢（未執行的項目標為「未檢查」，不算通過）"):
+        rows = AO.launch_checklist(conn, ov, AS2.mail_settings(conn).mode, env["環境"],
+                                   bool(secret("CASEMGR_ADMIN_PASSWORD_HASH")))
+        n_ok = sum(r["結果"] == "通過" for r in rows)
+        st.caption(f"通過 {n_ok}／{len(rows)} 項")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.caption(f"示範工具 {'開啟' if str(secret('DEMO_TOOLS') or 'true').lower() != 'false' else '關閉'}")
+
+
+def env_badge(conn, where=st) -> None:
+    """固定顯示環境與實際寄信模式（A2-09）：預覽模式直接寫「不會寄出」。"""
+    from .runtime import environment
+    env = environment(conn)
+    where.badge(env["標籤"], color=env["色"],
+                icon=":material/warning:" if env["真實客戶"] else ":material/science:")
 
 
 def _ops_panel(conn) -> None:
@@ -910,6 +943,9 @@ def _mail_admin(conn, secret) -> None:
                 "影響全部公司，排程自動寄送也會跟著改。")
     if pick == "live" and cur != "live":
         st.warning("正式寄出會真的寄給客戶。")
+    if pick != cur:     # 切換前說明影響範圍（A2-09）
+        (st.warning if pick == "live" else st.info)(
+            f"切換後：{AS.MAIL_EFFECT[pick]}。影響全部公司的報價寄送、跟進信與提醒信；員工重新整理頁面後生效。")
     if pick != cur and st.button("套用寄信模式", key="mail_mode_go", type="primary"):
         try:
             AS.set_mail_mode(conn, pick, _admin_actor()["name"])
