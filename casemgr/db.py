@@ -405,6 +405,77 @@ CREATE TABLE IF NOT EXISTS case_costs (
     on_date TEXT NOT NULL,
     created_by TEXT NOT NULL
 );
+-- 越級介入與授權（總經理介入主管處理中的事項）
+CREATE TABLE IF NOT EXISTS interventions (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER REFERENCES cases(id),
+    actor TEXT NOT NULL,
+    original TEXT,
+    action TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    impact TEXT,
+    before TEXT,
+    after TEXT,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 決策成果追蹤：決策、執行人、預期與實際成果
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER,
+    title TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    expected TEXT,
+    actual TEXT,
+    follow_up TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    closed_at TEXT
+);
+-- 目標調整歷程（保留舊目標、調整人與原因）
+CREATE TABLE IF NOT EXISTS target_history (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL,
+    month TEXT NOT NULL,
+    owner TEXT NOT NULL DEFAULT '',
+    old_amount INTEGER,
+    new_amount INTEGER,
+    reason TEXT,
+    actor TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 後台服務檢查結果（Supabase、Gemini、各公司收信）與排程執行歷程
+CREATE TABLE IF NOT EXISTS service_checks (
+    id INTEGER PRIMARY KEY,
+    service TEXT NOT NULL,
+    tenant_id INTEGER NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL,
+    detail TEXT,
+    actor TEXT,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 全系統的管理操作（不屬於任何一家公司）：管理者權限、週報同步、異常處理
+CREATE TABLE IF NOT EXISTS admin_events (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    detail TEXT,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 系統異常（相同來源合併；記錄處理人與解除時間）
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    tenant_id INTEGER NOT NULL DEFAULT 0,
+    message TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 1,
+    first_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_at TEXT NOT NULL DEFAULT (datetime('now')),
+    handler TEXT,
+    resolved_at TEXT,
+    note TEXT
+);
 -- 每筆入帳（可多次部分入帳；退款為負數）
 CREATE TABLE IF NOT EXISTS billing_receipts (
     id INTEGER PRIMARY KEY,
@@ -460,8 +531,11 @@ MIGRATIONS = {
               "important": "INTEGER NOT NULL DEFAULT 0",                   # 重要客戶（關係維護提醒）
               "created_by": "TEXT", "recorder": "TEXT", "supervisor": "TEXT",  # 資料建立人、記錄人、督導主管
               "assist": "TEXT", "priority": "TEXT", "complexity": "INTEGER",     # 協辦（JSON）、優先順序、難度 1–5
-              "verify_due": "TEXT", "expected_advance_on": "TEXT", "expected_close_on": "TEXT"},
-    "approvals": {"items": "TEXT"},        # 退回時標出要修改的品項代碼（JSON）
+              "verify_due": "TEXT", "expected_advance_on": "TEXT", "expected_close_on": "TEXT",
+              "budget_status": "TEXT",                                     # 已提供／客戶拒絕透露／尚未決定／要求先報價
+              "pref_channel": "TEXT", "pref_time": "TEXT"},                # 客戶偏好聯絡管道與時段
+    "approvals": {"items": "TEXT"},
+    "quotes_plan": {},        # 退回時標出要修改的品項代碼（JSON）
 }
 
 

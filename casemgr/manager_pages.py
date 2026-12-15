@@ -53,6 +53,36 @@ def _open(row: dict, back: str):
         st.session_state["workspace_page"] = row["處理頁"]
 
 
+def _decision_tracking(conn, tid, me, today):
+    """決策成果追蹤（G3-14）：決策、執行人、預期成果，結案時填實際成果與後續改善。"""
+    log = M.decisions_log(conn, tid)
+    with st.expander(f"決策追蹤 · 追蹤中 {sum(d['狀態'] == '追蹤中' for d in log)}"):
+        if log:
+            st.dataframe(pd.DataFrame(log).drop(columns=["id"]), width="stretch", hide_index=True)
+        c1, c2, c3 = st.columns(3)
+        t = c1.text_input("決策", key="dc_t", placeholder="例如：晨熙旅行社改由陳郁婷主談")
+        o = c2.selectbox("執行人", _sales_names(conn, tid) + [me["name"]], key="dc_o")
+        e = c3.text_input("預期成果", key="dc_e", placeholder="例如：10/20 前取得預算")
+        if st.button("記錄決策", key="dc_go"):
+            try:
+                M.add_decision(conn, tid, t, o, e, me["name"], me["role"])
+                st.rerun()
+            except CaseError as err:
+                st.error(str(err))
+        open_d = [d for d in log if d["狀態"] == "追蹤中"]
+        if open_d:
+            d1, d2, d3, d4 = st.columns([2, 2, 2, 1], vertical_alignment="bottom")
+            pick = d1.selectbox("結案的決策", open_d, format_func=lambda d: d["決策"][:20], key="dc_pick")
+            act = d2.text_input("實際成果", key="dc_a")
+            fu = d3.text_input("後續改善", key="dc_f")
+            if d4.button("結案", key="dc_close"):
+                try:
+                    M.close_decision(conn, tid, pick["id"], act, fu, me["name"])
+                    st.rerun()
+                except CaseError as err:
+                    st.error(str(err))
+
+
 # ---------- 經營總覽 ----------
 def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = "經營總覽"):
     items = M.decision_list(conn, cfg, tid, me, today)
@@ -86,8 +116,16 @@ def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = 
                         a.caption(f"追蹤中：{safe_text(d['追蹤'])}")
                     if d["歷程"]:
                         a.caption(f"主管處理歷程：{safe_text(d['歷程'])}")
-                    b.button(d["動作"], key=f"{key}_{tier}_{i}", type="primary", width="stretch", on_click=_open,
-                             args=(d, back))
+                    esc = d.get("升級")
+                    if esc:
+                        a.caption(f"升級門檻：{esc['門檻']}｜已符合：{esc['已符合']}｜尚缺：{esc['尚缺']}｜上次處理：{safe_text(esc['上次處理'])}")
+                    row = dict(d)
+                    if me["role"] == "總經理" and tier != "待總經理決策":   # 總經理對日常事項預設查看進度（G3-01）
+                        row.update(動作="查看進度", 處理頁="案件頁", 定位="進度")
+                    elif d["關聯交辦數"] and row.get("定位") == "交辦":   # 已有交辦就不再新建，改看追蹤（G3-05）
+                        row["動作"] = f"查看交辦（{d['關聯交辦數']}）"
+                    b.button(row["動作"], key=f"{key}_{tier}_{i}", type="primary", width="stretch", on_click=_open,
+                             args=(row, back))
 
 
 def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
@@ -101,6 +139,9 @@ def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
                 (f"工作日已過 {wp['已過']}／{wp['總數']}（{wp['比例']}%）"
                  + ("" if ov["目標"] is None else f"｜目標 {money(ov['目標'])}｜差 {money(ov['目標差額'])}")
                  + f"｜剩 {ov['剩餘工作日']} 工作日"), delta_color="off", border=True)
+    if ov["目標"] is None and me["role"] in ("業務主管", "總經理"):    # 未設定不顯示為 0%（G3-09）
+        c[1].button("前往設定目標", key=f"kpi_tg_{owner or 'all'}", type="tertiary", icon=":material/flag:",
+                    on_click=lambda: st.session_state.update(workspace_page="管理中心"))
     c[2].metric("預估毛利率", ov["毛利狀態"] or (f"{ov['毛利率']}%" if ov["毛利率"] is not None else "暫無資料"),
                 "" if ov["毛利狀態"] else f"毛利 {money(ov['毛利'])}"
                 + (f"｜{len(ov['毛利資料不全'])} 件資料不全" if ov["毛利資料不全"] else ""),
@@ -135,6 +176,17 @@ def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
 def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model: str = ""):
     from . import insights as IN
     scope_caption(me, None)
+    meeting = st.toggle("經營例會模式", key="ov_meeting", help="放大管理指標、隱藏操作按鈕，會後追蹤清單保留在下方")  # G3-19
+    if meeting:
+        ov = M.overview(conn, cfg, tid, today)
+        fs = M.forecast_state(ov["預估成交"])
+        st.markdown(f"## 本月成交 {money(ov['成交金額'])}｜{ov['成交件數']} 件")
+        st.markdown(f"## 達成率 {'未設定目標' if ov['達成率'] is None else str(ov['達成率']) + '%'}｜預估成交 {fs['顯示']}（{fs['涵蓋']}）")
+        items = M.decision_list(conn, cfg, tid, me, today)
+        st.markdown(f"### 待決策 {sum(d['層級'] in ('待總經理決策', '待我核准') for d in items)} 件、"
+                    f"風險訊號 {len(M.risk_signals(conn, cfg, tid, today))} 筆")
+        _decision_tracking(conn, tid, me, today)
+        return
     decisions(conn, cfg, tid, me, today, "ov")
     st.subheader("業績與獲利")
     kpi_panel(conn, cfg, tid, me, today)
@@ -142,9 +194,30 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
     h = IN.health(conn, cfg, tid, today)
     st.caption(("綜合 " + str(h["綜合"]) + " 分｜" if h["綜合"] is not None else "") + h["說明"])
     st.dataframe(pd.DataFrame(h["構面"]), width="stretch", hide_index=True)
+    fixes = {"業績進度": ("設定本月目標", "管理中心"), "毛利": ("補齊報價與成本", "報價試算"),
+             "回款": ("建立收款排程", "財務收款"), "預測可靠度": ("為進行中案件建立報價", "報價試算")}
+    gaps = [d for d in h["構面"] if d["狀態"] == "資料不足" and d["構面"] in fixes]
+    if gaps:      # 缺漏明細與修正入口（G3-08）
+        st.caption("無法給綜合分數，缺少：" + "；".join(f"{d['構面']}（{d['依據']}）" for d in gaps))
+        with st.container(horizontal=True):
+            for d in gaps:
+                label, page = fixes[d["構面"]]
+                st.button(label, key=f"hfix_{d['構面']}", on_click=lambda p=page: st.session_state.update(workspace_page=p))
     st.subheader("未來 7／30／90 天")
     st.caption("成交預測只計有預計成交日且有報價的案件（金額 × 成交機率）；收款為到期未收款項。")
     st.dataframe(pd.DataFrame(IN.forecast(conn, cfg, tid, today)), width="stretch", hide_index=True)
+    with st.expander("情境比較（保守／基準／樂觀）"):        # G3-17
+        sc = M.scenarios(M.expected_won(conn, cfg, tid, today))
+        st.dataframe(pd.DataFrame([{**r, "預估": money(r["預估"]) if r["預估"] is not None else "無法估算"} for r in sc]),
+                     width="stretch", hide_index=True)
+    dq = M.data_quality(conn, cfg, tid, today)
+    with st.expander(f"資料可信度 · {len(dq)} 件缺資料"):     # G3-15
+        st.caption("缺報價、成本、正式負責人、下次跟進或收款排程的案件；補齊後預測與毛利才可信。")
+        for i, r in enumerate(dq):
+            a, b = st.columns([5, 1], vertical_alignment="center")
+            a.caption(f"{safe_text(r['案號'])} {safe_text(r['客戶'])}：缺 {r['缺少']}")
+            b.button("開啟", key=f"dq_{i}", on_click=TU.open_case, args=(r["case_id"], "總覽", "經營總覽"))
+    _decision_tracking(conn, tid, me, today)
     with st.expander("客戶流失風險與獲利"):
         st.caption("風險依成交機率低於 30% 或有逾期待辦；獲利只計有成本資料的成交案件，供主管覆核。")
         st.dataframe(pd.DataFrame(IN.customers(conn, cfg, tid, today)), width="stretch", hide_index=True)
@@ -165,26 +238,38 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
 
 # ---------- 風險與交辦 ----------
 def _new_assignment(conn, tid, me, today, key, case_id=None, kind="交辦", title="", impact=None):
-    with st.form(key, border=False):
-        cases = [dict(r) for r in conn.execute("SELECT id, case_no, company_name, owner FROM cases WHERE tenant_id=?"
-                                               " ORDER BY case_no", (tid,))]
-        if case_id is None:
-            pick = st.selectbox("案件", cases, format_func=lambda r: f"{r['case_no']} {r['company_name']}")
-        else:
-            pick = next(c for c in cases if c["id"] == case_id)
-        k = st.radio("類型", AS.KINDS, index=AS.KINDS.index(kind), horizontal=True)
-        t = st.text_input("要求", value=title, placeholder="例如：說明停滯原因並安排下次聯絡")
-        names = _sales_names(conn, tid)
-        own = st.selectbox("負責人", names, index=names.index(pick["owner"]) if pick and pick["owner"] in names else 0)
-        due = st.date_input("期限", value=today + timedelta(days=3), min_value=today)
-        imp = st.number_input("影響金額（風險可填）", min_value=0, value=int(impact or 0), step=10000)
-        if st.form_submit_button("建立", type="primary"):
-            try:
-                AS.create(conn, tid, pick["id"], k, t, own, due, me["name"], me["role"], impact=imp or None, today=today)
-                st.session_state["_flash"] = f"已建立{k}給 {own}，期限 {due}"
-                st.rerun()
-            except CaseError as e:
-                st.error(str(e))
+    """建立交辦／要求回報：帶入案號、負責人、督導重點與期限，送出前先預覽（M3-11）。"""
+    pre = st.session_state.get("assign_prefill") or {}
+    if case_id is not None and pre.get("case_id") == case_id:
+        title = title or pre.get("title", "")
+    cases = [dict(r) for r in conn.execute("SELECT id, case_no, company_name, owner FROM cases WHERE tenant_id=?"
+                                           " ORDER BY case_no", (tid,))]
+    if case_id is None:
+        pick = st.selectbox("案件", cases, format_func=lambda r: f"{r['case_no']} {r['company_name']}", key=f"{key}_c")
+    else:
+        pick = next(c for c in cases if c["id"] == case_id)
+    k = st.radio("類型", AS.KINDS, index=AS.KINDS.index(kind), horizontal=True, key=f"{key}_k")
+    t = st.text_input("要求", value=title, placeholder="例如：說明停滯原因並安排下次聯絡", key=f"{key}_t")
+    detail = st.text_area("督導重點／原因", value=pre.get("detail", "") if pre.get("case_id") == case_id else "",
+                          height=70, key=f"{key}_d")
+    names = _sales_names(conn, tid)
+    own = st.selectbox("負責人", names, index=names.index(pick["owner"]) if pick and pick["owner"] in names else 0,
+                       key=f"{key}_o")
+    c1, c2 = st.columns(2)
+    due = c1.date_input("期限", value=today + timedelta(days=1 if pre else 3), min_value=today, key=f"{key}_due")
+    imp = c2.number_input("影響金額（風險可填）", min_value=0, value=int(impact or 0), step=10000, key=f"{key}_imp")
+    if pick and (t or "").strip():
+        st.caption(f"預覽：{k}給 **{safe_text(own)}**｜{safe_text(pick['case_no'])} {safe_text(pick['company_name'])}｜"
+                   f"「{safe_text(t)}」｜期限 {due}" + (f"｜影響 {money(imp)}" if imp else ""))
+    if st.button("送出", type="primary", key=f"{key}_go"):
+        try:
+            AS.create(conn, tid, pick["id"], k, t, own, due, me["name"], me["role"], detail=detail, impact=imp or None,
+                      today=today)
+            st.session_state.pop("assign_prefill", None)
+            st.session_state["_flash"] = f"已建立{k}給 {own}，期限 {due}"
+            st.rerun()
+        except CaseError as e:
+            st.error(str(e))
 
 
 def assignment_list(conn, tid, me, today, rows, key, can_review: bool, can_report_as: str | None = None):
@@ -201,6 +286,16 @@ def assignment_list(conn, tid, me, today, rows, key, can_review: bool, can_repor
                 st.caption(f"主管意見：{safe_text(a['review_note'])}")
             if a["report"]:
                 st.caption(f"回報：{safe_text(a['report'])}")
+            nudges = [h for h in a.get("log", []) if h["動作"] == "催辦"]
+            if nudges:
+                st.caption(f"已催辦 {len(nudges)} 次，最近 {nudges[-1]['時間'][:16]}")
+            if can_review and a["status"] == "進行中" and st.button("催辦", key=f"{key}_ng_{a['id']}"):
+                try:
+                    AS.nudge(conn, tid, a["id"], me["name"], me["role"])
+                    st.session_state["_flash"] = f"已催辦 {a['owner']}"
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
             if can_report_as and a["owner"] == can_report_as and a["status"] == "進行中":
                 txt = st.text_area("回報處理結果", key=f"{key}_rp_{a['id']}", height=80)
                 if st.button("送出回報", key=f"{key}_rpb_{a['id']}", type="primary"):
@@ -247,6 +342,15 @@ def risks_page(conn, cfg, tid, me, today):
     with st.expander("新增交辦"):
         _new_assignment(conn, tid, me, today, "as_new")
     rows = AS.listing(conn, tid, today)
+    od = [a for a in rows if a["status"] == "進行中" and a["逾期天數"]]
+    if od and st.button(f"催辦全部逾期交辦（{len(od)}）", key="nudge_all"):      # M3-12
+        n = AS.nudge_overdue(conn, tid, today, me["name"], me["role"])
+        st.session_state["_flash"] = f"已催辦 {n} 筆逾期交辦"
+        st.rerun()
+    iv = TM.interventions(conn, tid)
+    if iv:
+        with st.expander(f"越級介入紀錄 · {len(iv)}"):           # G3-13
+            st.dataframe(pd.DataFrame(iv), width="stretch", hide_index=True)
     esc = [a for a in rows if a["升級"]]
     if esc:
         st.error(f"有 {len(esc)} 筆風險逾期未處理，已升級總經理。")
@@ -418,6 +522,30 @@ def finance_page(conn, cfg, tid, me, today):
                     st.rerun()
                 except CaseError as e:
                     st.error(str(e))
+        with st.form("bill_adj", border=True):
+            st.markdown("**折讓或取消**（降低應收並留下原因；已收超過新應收時須先退款）")
+            b2 = st.selectbox("款項", f["明細"], format_func=lambda r: f"#{r['id']} {r['案號']} {r['kind']} {money(r['amount'])}",
+                              key="adj_b")
+            c1, c2, c3 = st.columns(3)
+            kind = c1.radio("類型", ("折讓", "取消"), horizontal=True)
+            amt2 = c2.number_input("折讓金額", min_value=0, step=10000)
+            why = c3.text_input("原因")
+            if st.form_submit_button("確認調整"):
+                try:
+                    M.adjust_billing(conn, tid, b2["id"], kind, int(amt2), me["name"], why)
+                    st.session_state["_flash"] = f"已{kind}"
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
+        st.markdown("**合約對帳**（逐筆核對合約、排程、開票、入帳與未收餘額）")
+        cids = sorted({(r["case_id"], r["案號"], r["客戶"]) for r in f["明細"]})
+        pick = st.selectbox("案件", cids, format_func=lambda r: f"{r[1]} {r[2]}", key="ledger_case")
+        if pick:
+            lg = M.contract_ledger(conn, tid, pick[0], today)
+            st.caption(f"合約 {money(lg['合約金額']) if lg['合約金額'] else '無報價'}｜排程合計 {money(lg['排程合計'])}｜"
+                       f"已收 {money(lg['已收'])}｜合約未收 {money(lg['合約未收餘額']) if lg['合約未收餘額'] is not None else '—'}｜"
+                       f"逾期未收 {money(lg['逾期未收'])}" + (f"｜排程與合約差 {money(lg['差異'])}" if lg["差異"] else ""))
+            st.dataframe(pd.DataFrame(lg["明細"]), width="stretch", hide_index=True)
     else:
         st.info("尚未建立任何收款排程。簽約後在上方新增訂金、分期或尾款。")
     st.subheader("實際毛利結算")
@@ -571,16 +699,29 @@ def admin_center(conn, cfg, tid, me, today):
             v = M.target(conn, tid, month, "" if n == "（團隊）" else n) if len(month) == 7 else None
             rows.append({"對象": n, "目標（含稅）": v})
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+        if len(month) == 7:
+            al = M.target_allocation(conn, tid, month)
+            st.caption(f"分配：團隊 {money(al['團隊目標']) if al['團隊目標'] is not None else '未設定'}｜個人合計 "
+                       f"{money(al['個人合計'])}｜{al['說明']}")
+            for per in (month[:4] + f"-Q{(int(month[5:7]) - 1) // 3 + 1}", month[:4]):
+                a2 = M.target_allocation(conn, tid, per)
+                st.caption(f"{per}：團隊 {money(a2['團隊目標']) if a2['團隊目標'] is not None else '未設定'}，"
+                           f"個人合計 {money(a2['個人合計'])}，{a2['說明']}")
         with st.form("tg_set", border=False):
             who = st.selectbox("對象", names)
             amt = st.number_input("目標金額（含稅）", min_value=0, step=100000)
+            why = st.text_input("調整原因（修改既有目標時必填）")
             if st.form_submit_button("儲存目標", type="primary"):
                 try:
-                    M.set_target(conn, tid, month, int(amt), me["name"], role, "" if who == "（團隊）" else who)
+                    M.set_target(conn, tid, month, int(amt), me["name"], role, "" if who == "（團隊）" else who, why)
                     st.session_state["_flash"] = f"已設定 {month} {who} 目標 {money(amt)}"
                     st.rerun()
                 except (CaseError, ValueError) as e:
                     st.error(str(e) or "月份格式需為 YYYY-MM")
+        hist = M.target_history(conn, tid)
+        if hist:
+            st.markdown("**目標調整歷程**")
+            st.dataframe(pd.DataFrame(hist), width="stretch", hide_index=True)
     with t3:
         p = AP.policy(conn, cfg, tid)
         st.caption("所有報價都要業務主管核准；觸及以下任一規則另需總經理核准（多項取最高層級）。"

@@ -88,3 +88,60 @@ def snoozed(conn, tenant_id: int, as_of: date) -> set[tuple[int, str]]:
     return {(r["case_id"], r["event"]) for r in conn.execute(
         "SELECT s.case_id, s.event FROM todo_snoozes s JOIN cases c ON c.id=s.case_id"
         " WHERE c.tenant_id=? AND s.until > ?", (tenant_id, as_of.isoformat()))}
+
+
+# ---------- 排程衝突、聯絡前摘要、溝通時間軸（S3-09、S3-10、S3-11） ----------
+def schedule_conflicts(conn, cfg, tenant_id: int, case_id: int, actor: str, on: date) -> list[str]:
+    """排下次跟進前的提醒：負責人休假、晚於報價到期、同客戶另一案同日聯絡、已排同一天。"""
+    out = []
+    c = get_case(conn, tenant_id, case_id)
+    away = conn.execute("SELECT from_on, to_on, delegate FROM staff_away WHERE tenant_id=? AND name=? AND from_on<=? AND to_on>=?",
+                        (tenant_id, actor, on.isoformat(), on.isoformat())).fetchone()
+    if away:
+        out.append(f"你在 {away['from_on']}～{away['to_on']} 休假（代理人 {away['delegate']}），建議改期或交給代理人")
+    q = conn.execute("SELECT * FROM quotes WHERE case_id=? AND status='已寄出' ORDER BY version DESC LIMIT 1", (case_id,)).fetchone()
+    if q is not None:
+        from .quotes import quote_valid_until
+        ind = conn.execute("SELECT industry FROM tenants WHERE id=?", (tenant_id,)).fetchone()["industry"]
+        until = quote_valid_until(cfg, ind, q)
+        if on > until:
+            out.append(f"報價 v{q['version']} 在 {until} 到期，跟進日晚於到期日，建議提前")
+    same = conn.execute("SELECT case_no FROM cases WHERE tenant_id=? AND company_name=? AND id!=? AND next_followup_on=?",
+                        (tenant_id, c["company_name"], case_id, on.isoformat())).fetchall()
+    if same:
+        out.append("同一客戶的 " + "、".join(r["case_no"] for r in same) + " 也排在這天，可合併一次聯絡")
+    if c["next_followup_on"] == on.isoformat():
+        out.append("這個案件已經排在同一天，儲存會覆蓋原本的跟進說明")
+    if "pref_time" in c.keys() and c["pref_time"]:
+        out.append(f"客戶偏好時段：{c['pref_time']}（管道 {c['pref_channel'] or '未指定'}）")
+    return out
+
+
+def precall(conn, cfg, tenant_id: int, case_id: int) -> dict:
+    """聯絡前摘要：上次約定、待補預算、本次應詢問事項。"""
+    from .cases import needs_breakdown
+    c = get_case(conn, tenant_id, case_id)
+    last = conn.execute("SELECT contacted_at, summary, result FROM contact_logs WHERE case_id=?"
+                        " ORDER BY contacted_at DESC LIMIT 1", (case_id,)).fetchone()
+    nb = needs_breakdown(conn, cfg, tenant_id, case_id)
+    ask = list(nb["缺漏"])[:5] + [f"確認衝突：{x}" for x in list(nb["衝突"])[:2]]
+    budget_missing = any("預算" in x for x in nb["缺漏"])
+    return {"上次聯絡": f"{last['contacted_at'][:16]}｜{last['result']}｜{last['summary'][:60]}" if last else "尚無聯絡紀錄",
+            "上次約定": (f"{c['next_followup_on']} {c['next_followup_note'] or ''}".strip() if c["next_followup_on"]
+                     else "未約定"),
+            "待補預算": ("是（" + (c["budget_status"] or "未標記原因") + "）") if budget_missing else "否",
+            "本次應詢問": ask, "偏好": f"{c['pref_channel'] or '—'}／{c['pref_time'] or '—'}"}
+
+
+def timeline(conn, case_id: int) -> list[dict]:
+    """電話、郵件、附件與回報依事件時間排序，可追溯記錄人。"""
+    rows = [{"時間": r["contacted_at"][:16], "類型": r["channel"], "內容": f"{r['result']}：{r['summary']}", "記錄人": r["actor"]}
+            for r in conn.execute("SELECT * FROM contact_logs WHERE case_id=?", (case_id,))]
+    rows += [{"時間": (r["at"] or "")[:16], "類型": "寄信", "內容": f"{r['send_type']} v{r['doc_version']} → {r['to_addr']}（{r['status']}）",
+              "記錄人": r["actor"]} for r in conn.execute("SELECT * FROM outbox WHERE case_id=?", (case_id,))]
+    rows += [{"時間": (r["uploaded_at"] if "uploaded_at" in r.keys() else "")[:16], "類型": "附件", "內容": r["name"],
+              "記錄人": r["uploaded_by"]} for r in conn.execute("SELECT * FROM case_attachments WHERE case_id=? AND deleted_at IS NULL", (case_id,))]
+    rows += [{"時間": r["at"][:16], "類型": f"交辦{r['action']}", "內容": f"{r['title']}：{r['note'] or ''}", "記錄人": r["actor"]}
+             for r in conn.execute("SELECT l.*, a.title FROM assignment_log l JOIN assignments a ON a.id=l.assignment_id"
+                                   " WHERE a.case_id=?", (case_id,))]
+    return sorted(rows, key=lambda r: r["時間"], reverse=True)

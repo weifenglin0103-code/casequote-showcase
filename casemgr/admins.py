@@ -46,7 +46,9 @@ def login(conn, account: str, password: str, primary_hash: Optional[str]) -> dic
     conn.commit()
     if not ok:
         raise CaseError(BAD_LOGIN)
-    return {"name": f"管理者 {row['name']}", "primary": False, "id": row["id"]}
+    from .admin_ops import scope_for_email
+    scope, code = scope_for_email(conn, row["email"])
+    return {"name": f"管理者 {row['name']}", "primary": False, "id": row["id"], "scope": scope, "tenant_code": code}
 
 
 def still_active(conn, session: dict) -> bool:
@@ -107,7 +109,9 @@ def setup_password(conn, email: str, code: str, new_password: str) -> None:
 
 
 def listing(conn) -> list[dict]:
+    from .admin_ops import scope_for_email
     return [{"id": r["id"], "姓名": r["name"], "信箱": r["email"],
+             "權限": "／".join(x for x in scope_for_email(conn, r["email"]) if x),
              "狀態": "已撤銷" if not r["active"] else ("已設定密碼" if r["password_hash"] else "待設定密碼"),
              "新增者": r["created_by"], "新增時間": r["created_at"][:16], "撤銷時間": (r["revoked_at"] or "")[:16]}
             for r in conn.execute("SELECT * FROM admins ORDER BY active DESC, id")]

@@ -266,3 +266,54 @@ def suggest_owner(conn, cfg, tenant_id: int, as_of: date, exclude: str = "") -> 
         return None
     best = min(w, key=lambda r: (r["點數"], r["逾期"], r["待辦"]))
     return {"業務": best["業務"], "依據": f"目前點數 {best['點數']}、逾期 {best['逾期']}、待辦 {best['待辦']}（樣本 {len(w)} 位在職業務）"}
+
+
+# ---------- 越級介入（G3-02、G3-13） ----------
+def intervene(conn, tenant_id: int, case_id: int, actor: str, role: str, how: str, to: str, reason: str,
+              impact: str, due: date, today: date) -> int:
+    """總經理授權介入：寫明原因與影響，建立交辦並保存原主管、介入者、前後內容。"""
+    from . import assignments as AS
+    if role != "總經理":
+        raise CaseError("只有總經理可以授權介入")
+    if not (reason or "").strip():
+        raise CaseError("請寫明介入原因")
+    c = get_case(conn, tenant_id, case_id)
+    open_a = [a for a in AS.listing(conn, tenant_id, today) if a["case_id"] == case_id]
+    before = "；".join(f"{a['kind']}「{a['title']}」{a['owner']} {a['status']}" for a in open_a) or "無未結交辦"
+    aid = AS.create(conn, tenant_id, case_id, "交辦", f"總經理介入：{reason.strip()[:60]}", to, due, actor, role,
+                    detail=f"介入方式：{how}；影響：{(impact or '').strip()}", today=today, allow_duplicate=True)
+    cur = conn.execute("INSERT INTO interventions (tenant_id, case_id, actor, original, action, reason, impact, before, after)"
+                       " VALUES (?,?,?,?,?,?,?,?,?)",
+                       (tenant_id, case_id, actor, c["supervisor"] or "", how, reason.strip(), (impact or "").strip(),
+                        before, f"交辦 #{aid} 給 {to}，期限 {due}"))
+    log_event(conn, tenant_id, case_id, "總經理介入", actor, how=how, to=to, reason=reason.strip())
+    conn.commit()
+    return cur.lastrowid
+
+
+def interventions(conn, tenant_id: int, case_id: Optional[int] = None) -> list[dict]:
+    sql = ("SELECT i.at AS 時間, c.case_no AS 案號, i.actor AS 介入者, COALESCE(i.original,'') AS 原主管, i.action AS 方式,"
+           " i.reason AS 原因, COALESCE(i.impact,'') AS 影響, i.before AS 介入前, i.after AS 介入後"
+           " FROM interventions i LEFT JOIN cases c ON c.id=i.case_id WHERE i.tenant_id=?")
+    args: list = [tenant_id]
+    if case_id:
+        sql += " AND i.case_id=?"
+        args.append(case_id)
+    return [dict(r) for r in conn.execute(sql + " ORDER BY i.id DESC", args)]
+
+
+def simulate_move(conn, cfg, tenant_id: int, case_id: int, to: str, as_of: date) -> list[dict]:
+    """分派前負荷模擬（M3-14）：並列異動前後的件數與點數；只預覽，不改資料。"""
+    from .supervision import flags
+    c = get_case(conn, tenant_id, case_id)
+    pts = (c["complexity"] or DEFAULT_COMPLEXITY) + (RISK_BONUS if flags(conn, tenant_id).get(case_id, {}).get("high_risk") else 0)
+    out = []
+    for r in workload(conn, cfg, tenant_id, as_of):
+        n, p = r["進行中"], r["點數"]
+        if r["業務"] == c["owner"] and c["owner"] != to:
+            n, p = n - 1, p - pts
+        if r["業務"] == to and c["owner"] != to:
+            n, p = n + 1, p + pts
+        if (n, p) != (r["進行中"], r["點數"]) or r["業務"] in (to, c["owner"]):
+            out.append({"業務": r["業務"], "異動前": f"{r['進行中']} 件／{r['點數']} 點", "異動後": f"{n} 件／{p} 點"})
+    return out

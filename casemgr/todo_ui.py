@@ -48,6 +48,12 @@ def open_todo(t: dict, back_page: str | None = None, back_filter: str | None = N
     st.session_state["focus_case"] = t["case_id"]
     for k in ("rq", "dg", "qt", "cp"):
         st.session_state.pop(k, None)
+    if t.get("定位"):
+        st.session_state["case_focus"] = t["定位"]
+        if t["定位"] == "交辦":      # 主管要求回報：帶入待辦的原因與期限（M3-02、M3-11）
+            st.session_state["assign_prefill"] = {
+                "case_id": t["case_id"], "title": f"請回報「{t['事件']}」處理進度",
+                "detail": f"{t['原因']}；下一步：{t['下一步']}", "owner": t.get("責任人")}
     if t["處理頁"] == "案件頁":
         _set(case_tab=t["分頁"], workspace_page="案件頁")
     else:
@@ -115,6 +121,22 @@ def owner_label(conn, case_id: int) -> str:
     return f"{c['owner']}（暫定）" if c["needs_review"] else c["owner"]
 
 
+def viewer_role(conn, tid: int, actor: str) -> str:
+    r = conn.execute("SELECT role FROM staff WHERE tenant_id=? AND name=?", (tid, actor)).fetchone()
+    return r["role"] if r else ""
+
+
+def managers_of(conn, tid: int) -> set[str]:
+    return {r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role IN ('業務主管','總經理')",
+                                            (tid,))}
+
+
+def for_viewer(conn, tid: int, actor: str, t: dict) -> dict:
+    """依檢視者角色換成可完成的動作。"""
+    c = conn.execute("SELECT owner FROM cases WHERE id=?", (t["case_id"],)).fetchone()
+    return T.role_action(t, viewer_role(conn, tid, actor), bool(c and c["owner"] == actor))
+
+
 def priority_list(conn, tid: int, actor: str, groups: list[dict], today: date, key: str, page: str,
                   flt: str | None = None, limit: int | None = None, can_act: bool = True, show_primary: bool = True):
     shown = groups[:limit] if limit else groups
@@ -122,7 +144,7 @@ def priority_list(conn, tid: int, actor: str, groups: list[dict], today: date, k
         st.success("沒有需要處理的待辦。")
         return
     for g in shown:
-        p = g["primary"]
+        p = for_viewer(conn, tid, actor, g["primary"])
         with st.container(border=True, key=f"todo_{g['case_id']}" if key == "main" else None):
             top, btn = st.columns([5, 2], vertical_alignment="center")
             top.markdown(f"**{safe_text(g['客戶'])}**　:gray[{safe_text(g['案號'])}・負責 {safe_text(owner_label(conn, g['case_id']))}]")
@@ -248,7 +270,16 @@ def contact_form(conn, cfg, tid: int, case_id: int, actor: str, today: date, key
         plan = n1.checkbox("安排下次跟進", value=True, key=f"{key}_plan_{case_id}")
         nxt = n1.date_input("下次跟進日", value=today + timedelta(days=1), min_value=today, key=f"{key}_next_{case_id}")
         note = n2.text_input("下次要做什麼", key=f"{key}_note_{case_id}", placeholder="例如：明天下午再撥")
+        force = n2.checkbox("有排程提醒也照樣儲存", key=f"{key}_force_{case_id}")
         ok = st.form_submit_button("儲存聯絡紀錄", type="primary", icon=":material/save:")
+    _quick_result(conn, cfg, tid, case_id, actor, today, when, key)
+    if ok and plan and not force:        # 重複聯絡、休假或晚於報價到期時先提示（S3-10）
+        warns = K.schedule_conflicts(conn, cfg, tid, case_id, actor, nxt)
+        if warns:
+            for w in warns:
+                st.warning(w)
+            st.info("請調整下次跟進日，或勾選「有排程提醒也照樣儲存」後再按儲存。")
+            return
     if ok:
         try:
             rid = K.log_contact(conn, tid, case_id, actor, ch or "電話", summary, result, intent=intent, contacted_at=when,
@@ -267,6 +298,25 @@ def contact_form(conn, cfg, tid: int, case_id: int, actor: str, today: date, key
         st.rerun()
 
 
+def _quick_result(conn, cfg, tid, case_id, actor, today, when, key):
+    """快速聯絡結果（S3-08）：未接聽或客戶要改期，選好提醒時間確認後才建立。"""
+    with st.container(horizontal=True):
+        for label, result, days, note in (("未接聽", "未接聽", 1, "再撥一次"), ("客戶要改期", "約定再聯絡", 3, "依客戶約定時間聯絡")):
+            with st.popover(label, icon=":material/schedule:"):
+                d = st.date_input("提醒日期", value=today + timedelta(days=days), min_value=today, key=f"{key}_q{result}_d_{case_id}")
+                t = st.selectbox("時段", ["上午", "下午", "傍晚"], index=1, key=f"{key}_q{result}_t_{case_id}")
+                for w in K.schedule_conflicts(conn, cfg, tid, case_id, actor, d):
+                    st.caption(f":material/warning: {w}")
+                if st.button("確認建立", key=f"{key}_q{result}_ok_{case_id}", type="primary"):
+                    try:
+                        K.log_contact(conn, tid, case_id, actor, "電話", f"{label}", result, contacted_at=when,
+                                      token=K.new_token(), next_on=d, next_note=f"{t}{note}", today=today)
+                        st.session_state["_flash"] = f"已記錄{label}；{d} {t}的提醒已排入待辦"
+                        st.rerun()
+                    except CaseError as e:
+                        st.error(str(e))
+
+
 def flash():
     msg = st.session_state.pop("_flash", None)
     if msg:
@@ -282,7 +332,10 @@ def performance(conn, cfg, tid: int, owner: str | None, today: date, key: str):
     cols = st.columns(4)
     cols[0].metric(f"{period}成交", f"{r['成交件數']} 件", f"NT$ {r['成交金額']:,}", delta_color="off",
                    help=P.DEFINITIONS["成交"], border=True)
-    cols[1].metric("預估成交金額", f"NT$ {r['預估成交金額']:,}", help=P.DEFINITIONS["預估成交金額"], border=True)
+    from . import management as M
+    fs = M.forecast_state(M.expected_won(conn, cfg, tid, today, owner))
+    cols[1].metric("預估成交金額", fs["顯示"], fs["涵蓋"], delta_color="off",
+                   help=P.DEFINITIONS["預估成交金額"] + "；沒有報價的案件列為無法估算，不當作 0 元", border=True)
     cols[2].metric("成交率", "—" if r["成交率"] is None else f"{r['成交率']}%", f"結案 {r['結案件數']} 件",
                    delta_color="off", help=P.DEFINITIONS["成交率"], border=True)
     cols[3].metric("平均成交天數", "—" if r["平均成交天數"] is None else f"{r['平均成交天數']} 天",

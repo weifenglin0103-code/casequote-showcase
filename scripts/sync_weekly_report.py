@@ -18,7 +18,7 @@ from casemgr.config import load_config
 from casemgr.report import weekly_report
 
 
-def report_rows(db_path, config_path, tenant_code, start, end):
+def report_rows(db_path, config_path, tenant_code, start, end, allow_empty=False):
     if start > end:
         raise ValueError("The start date must be on or before the end date.")
     if not db_path.is_absolute() or not db_path.is_file():
@@ -36,7 +36,8 @@ def report_rows(db_path, config_path, tenant_code, start, end):
         if tenant is None:
             raise ValueError("The configured tenant is missing from the database.")
         report = weekly_report(connection, config, tenant["id"], start, end)
-        if not sum(report["stages"].values()):
+        empty = not sum(report["stages"].values())
+        if empty and not allow_empty:
             raise ValueError("The configured tenant has no cases. Check the source database.")
 
     return [
@@ -50,7 +51,7 @@ def report_rows(db_path, config_path, tenant_code, start, end):
         ["歷史已寄報價數", report["hist_count"]],
         ["待核准數", len(report["pending_approvals"])],
         *[[stage, count] for stage, count in report["stages"].items()],
-    ]
+    ] + ([["備註", "本期沒有案件資料（公司初始化中）"]] if empty else [])
 
 
 TAB = "主管週報"
@@ -124,6 +125,18 @@ def targets(tenant_codes, spreadsheet_ids, dry_run):
     return [(code, sid, shared) for code, sid in zip(codes, ids)]
 
 
+def admin_codes(db_path):
+    """管理後台開啟週報同步的公司代碼（app_settings.sheets_sync_codes）。"""
+    if not db_path.is_file():
+        return ""
+    with closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as c:
+        try:
+            r = c.execute("SELECT value FROM app_settings WHERE tenant_id=0 AND key='sheets_sync_codes'").fetchone()
+        except sqlite3.OperationalError:
+            return ""
+    return (r[0] or "") if r else ""
+
+
 def tab_name(rows, shared):
     """共用一份試算表時，每家寫在「主管週報_公司名稱」分頁；各自一份時用「主管週報」。"""
     return f"{TAB}_{rows[1][1]}" if shared else TAB
@@ -136,7 +149,11 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
-        pairs = targets(os.environ.get("SHEETS_TENANT_CODE", ""),
+        codes_env = os.environ.get("SHEETS_TENANT_CODE", "")
+        from_admin = not codes_env.strip()
+        if from_admin:      # 沒設 GitHub 變數時，改讀管理後台「週報同步」開關（存在資料庫的系統設定）
+            codes_env = admin_codes(Path(os.environ.get("CASEMGR_DB", "")))
+        pairs = targets(codes_env,
                         os.environ.get("SHEETS_SPREADSHEET_ID", ""), args.dry_run)
         # 先驗證所有公司，全部通過才寫入，避免只寫了一部分
         reports = []
@@ -148,6 +165,7 @@ def main():
                     code,
                     args.start,
                     args.end,
+                    allow_empty=from_admin,
                 )
             except ValueError as exc:
                 raise ValueError(f"[{code}] {exc}") from None

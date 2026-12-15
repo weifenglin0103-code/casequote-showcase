@@ -45,6 +45,26 @@ PREREQ = ("需求待確認", "更新需求單")
 QUOTE_EVENTS = ("報價效期", "報價追蹤", "報價核准")
 
 
+def role_action(t: dict, role: str, is_owner: bool) -> dict:
+    """同一筆待辦依檢視者角色換成做得到的動作（S3-03、M3-01、M3-03、G3-01）：
+    負責業務照原本處理；主管改為「要求回報」（帶入案號、負責人、原因與期限）；總經理改為「查看進度」，
+    需要時再授權介入；其他業務只能查看紀錄。不會把非負責人導到無法填寫的聯絡表單。"""
+    if is_owner or t.get("處理頁") != "案件頁" or t.get("分頁") != "溝通":
+        return t
+    if role == "業務主管":
+        return {**t, "處理": "要求回報", "分頁": "總覽", "定位": "交辦"}
+    if role == "總經理":
+        return {**t, "處理": "查看進度", "分頁": "總覽", "定位": "進度"}
+    return {**t, "處理": "查看紀錄"}
+
+
+def split_counts(items: list[dict], me: str, managers: set[str]) -> dict:
+    """待辦數量分列（S3-01）：我的、主管的、其他人、全案；工作台只算「我的」，案件頁顯示全案。"""
+    mine = sum(1 for t in items if t.get("責任人") == me)
+    mgr = sum(1 for t in items if t.get("責任人") in managers and t.get("責任人") != me)
+    return {"我的": mine, "主管": mgr, "其他": len(items) - mine - mgr, "全案": len(items)}
+
+
 def action_for(event: str) -> tuple[str, str, str]:
     if event.startswith("寄送"):
         return ("核准與寄送", "核對寄送", "報價")

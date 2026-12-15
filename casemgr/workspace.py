@@ -341,6 +341,10 @@ with st.container(key="bottom_nav", horizontal=True):
 
 section = next(group for group, pages in WORKSPACE.items() if page in pages)
 page_heading(page, WORKSPACE[section][page][1], section)
+from casemgr import admin_ops as _AO
+_mt = _AO.maintenance(conn)
+if _mt:     # 維護模式（A-28）
+    st.warning(f"系統維護中：{_mt['服務']}｜預計恢復 {_mt['預計恢復'] or '未定'}", icon=":material/construction:")
 if DEMO_DATE:
     st.caption(f":orange-badge[:material/event: 展示模擬日期 {WORK_TODAY:%Y-%m-%d}]　期限與待辦以此日期計算；"
                f"正式版會改用公司時區的今天（{WD.real_today():%Y-%m-%d}）。")
@@ -725,15 +729,29 @@ elif page == "需求確認與補件":
     _cnt = {s_: sum(v.status == s_ for v in views) for s_ in ("已確認", "建議值", "衝突", "缺漏")}
     st.caption(f"共 {len(views)} 欄：已確認 {_cnt['已確認']}、待確認（建議值）{_cnt['建議值']}、衝突 {_cnt['衝突']}、缺漏 {_cnt['缺漏']}"
                f"｜必填優先、衝突與缺漏排前面")
+    # 需求完成進度分開看（S3-06）：資料取得（含建議值）、業務核實、報價準備（必填已確認）
+    _n = len(views) or 1
+    _got = sum(v.status in ("已確認", "建議值", "衝突") for v in views)
+    _req = [v for v in views if v.field.required]
+    _req_ok = sum(v.status == "已確認" for v in _req)
+    st.caption(f"資料取得 {_got}／{len(views)}（{_got / _n:.1%}）｜業務核實 {_cnt['已確認']}／{len(views)}"
+               f"（{_cnt['已確認'] / _n:.1%}）｜報價準備：必填已確認 {_req_ok}／{len(_req)}")
     _flt = st.segmented_control("顯示", ["必填未確認", "全部", "已確認", "建議值", "衝突", "缺漏"],
                                 default="必填未確認", key=f"rqf_{case['id']}") or "全部"
     _sugg = [v for v in views if v.status == "建議值"]
+    _visible = [v for v in _sugg if (v.field.required if _flt == "必填未確認" else _flt in ("全部", "建議值"))]
     if _sugg and not RO:
-        with st.expander(f"批次確認建議值 · {len(_sugg)}", icon=":material/done_all:"):
-            st.caption("只會確認勾選的欄位，採用表中的建議值；沒勾的保留原狀。衝突與缺漏請逐欄處理。")
-            _pick = st.multiselect("已向客戶核對、可直接確認的欄位", [v.field.code for v in _sugg],
-                                   format_func=lambda c_: next(f"{v.field.label}：{_fmt_val(v.suggested)}" for v in _sugg
-                                                               if v.field.code == c_), key=f"bat_{case['id']}")
+        with st.expander(f"批次確認建議值 · 可見 {len(_visible)}／全部 {len(_sugg)}", icon=":material/done_all:"):
+            st.caption("先選範圍，再勾選要確認的欄位；只會確認勾選的欄位，沒勾的保留原狀。衝突與缺漏請逐欄處理。")
+            _scope = st.radio("範圍", [f"目前篩選可見的 {len(_visible)} 項", f"全部建議值 {len(_sugg)} 項"],
+                              horizontal=True, key=f"bats_{case['id']}")
+            _pool = _visible if _scope.startswith("目前") else _sugg
+            _pick = st.multiselect("已向客戶核對、可直接確認的欄位", [v.field.code for v in _pool],
+                                   format_func=lambda c_: next(f"{v.field.label}：{_fmt_val(v.suggested)}" for v in _pool
+                                                               if v.field.code == c_), key=f"bat_{case['id']}_{len(_pool)}")
+            if _pick:
+                st.caption(f"預覽：將確認 {len(_pick)} 欄（" + "、".join(v.field.label for v in _pool if v.field.code in _pick)
+                           + f"），其餘 {len(_sugg) - len(_pick)} 項建議值不變。")
             if st.button("確認勾選的欄位", key=f"batb_{case['id']}", type="primary", disabled=not _pick):
                 try:
                     n_ = C.confirm_many(conn, CFG, TID, case["id"], _pick, ACTOR)
@@ -1113,6 +1131,10 @@ elif page == "報價試算":
         if budget:
             label, diff = budget_position(budget, q)
             (st.error if label == "預算低於底價" else st.info)(f"{label}：差額 {diff:,} 元")
+        else:      # 客戶未提供預算仍可報價（S3-02）
+            _bs = case["budget_status"] if "budget_status" in case.keys() else None
+            st.info(f"客戶未提供預算（{_bs or '尚未標記原因，可在案件頁總覽選擇預算狀態'}）："
+                    "公司政策允許依成本試算與服務量建立報價，送審時主管會看到這項說明；不需要先問到預算才能報價。")
         c3, c4 = st.columns(2)
         if st.session_state.get(seed_key + "_undecided"):
             st.warning("以下範圍項目的條件用到尚未確認的欄位，無法判斷包含與否，請確認需求或手動列入："
@@ -1622,9 +1644,14 @@ elif page == "設定管理":
 elif page == "待辦與期限":
     from casemgr import todos as TD
     owner_f = ACTOR if IS_SALES else None
-    if not IS_SALES:
-        owner_f = ACTOR if st.toggle("只看我負責的案件", value=False) else None
+    _split = "全部"
+    if not IS_SALES:       # 主管分列：我的管理工作／團隊執行事項（M3-08）
+        _split = st.segmented_control("範圍", ["全部", "我的管理工作", "團隊執行事項"], default="全部", key="todo_split") or "全部"
     todo = dashboard_pages.D._todos(conn, CFG, TID, today, owner_f)
+    if _split == "我的管理工作":
+        todo = [t for t in todo if t["責任人"] == ACTOR]
+    elif _split == "團隊執行事項":
+        todo = [t for t in todo if t["責任人"] != ACTOR]
     sm = TD.summary(todo)
     flt = st.session_state.get("todo_filter") or "全部"
     st.caption(f"工作基準日 · {today:%Y/%m/%d}" + ("｜只顯示你負責的案件" if IS_SALES else ""))

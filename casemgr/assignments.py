@@ -29,7 +29,8 @@ def get(conn, tenant_id: int, aid: int):
 
 
 def create(conn, tenant_id: int, case_id: Optional[int], kind: str, title: str, owner: str, due: date, actor: str,
-           role: str, detail: str = "", impact: Optional[int] = None, today: Optional[date] = None) -> int:
+           role: str, detail: str = "", impact: Optional[int] = None, today: Optional[date] = None,
+           allow_duplicate: bool = False) -> int:
     if role not in MANAGER_ROLES:
         raise CaseError("只有業務主管或總經理可以交辦")
     if kind not in KINDS:
@@ -42,6 +43,10 @@ def create(conn, tenant_id: int, case_id: Optional[int], kind: str, title: str, 
         raise CaseError(f"「{owner}」不是本公司在職員工")
     if case_id is not None:
         get_case(conn, tenant_id, case_id)
+        dup = conn.execute("SELECT id, title, owner FROM assignments WHERE tenant_id=? AND case_id=? AND kind=? AND owner=?"
+                           " AND status!='已結案'", (tenant_id, case_id, kind, owner)).fetchone()
+        if dup is not None and not allow_duplicate:   # 防止重複交辦（G3-05）：先催辦或補充既有交辦
+            raise CaseError(f"這個案件已有給 {owner} 的未結{kind} #{dup['id']}「{dup['title']}」，請直接催辦或補充說明")
     cur = conn.execute("INSERT INTO assignments (tenant_id, case_id, kind, title, detail, owner, due_on, impact, created_by)"
                        " VALUES (?,?,?,?,?,?,?,?,?)", (tenant_id, case_id, kind, title.strip()[:200],
                                                        (detail or "").strip()[:1000] or None, owner, due.isoformat(),
@@ -138,6 +143,27 @@ def listing(conn, tenant_id: int, as_of: date, owner: Optional[str] = None, open
 def escalated(conn, tenant_id: int, as_of: date) -> list[dict]:
     """逾期仍未處理的風險：交給總經理。"""
     return [a for a in listing(conn, tenant_id, as_of) if a["升級"]]
+
+
+def nudge(conn, tenant_id: int, aid: int, actor: str, role: str, note: str = "") -> None:
+    """催辦（M3-12）：只催未完成的交辦，保留通知對象與發送紀錄。"""
+    if role not in MANAGER_ROLES:
+        raise CaseError("只有業務主管或總經理可以催辦")
+    a = get(conn, tenant_id, aid)
+    if a["status"] == "已結案":
+        raise CaseError("這筆已結案，不需要催辦")
+    _log(conn, aid, actor, "催辦", f"通知 {a['owner']}" + (f"：{note.strip()[:200]}" if (note or "").strip() else ""))
+    log_event(conn, tenant_id, a["case_id"], "催辦", actor, assignment=aid, to=a["owner"])
+    conn.commit()
+
+
+def nudge_overdue(conn, tenant_id: int, as_of: date, actor: str, role: str) -> int:
+    n = 0
+    for a in listing(conn, tenant_id, as_of):
+        if a["status"] == "進行中" and a["逾期天數"]:
+            nudge(conn, tenant_id, a["id"], actor, role, "已逾期，請今天回報")
+            n += 1
+    return n
 
 
 def history(conn, aid: int) -> list[dict]:

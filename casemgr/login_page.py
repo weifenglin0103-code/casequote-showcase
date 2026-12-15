@@ -1,6 +1,7 @@
 """登入、註冊與帳號開通畫面（Streamlit）。帳號規則在 casemgr/auth.py。"""
 from __future__ import annotations
 
+import json
 import re
 
 from typing import Optional
@@ -345,11 +346,43 @@ def _account_list(conn) -> None:
     active = A.list_accounts(conn, A.ACTIVE)
     if st.session_state.get("admin_sync_warn"):
         st.warning(st.session_state.pop("admin_sync_warn"))
-    invites, requests, accounts, companies, status, admins_tab = st.tabs(
-        ["邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "管理者"])
-    with invites:
-        from .invite_ui import invite_panel
-        invite_panel(conn, {"admin": True, "name": _admin_actor()["name"]}, key="admin_inv")
+    from . import admin_ops as AO
+    me = _admin_actor()
+    scope_code = me.get("tenant_code") if AO.scope_of(me) == "公司" else None
+    if scope_code:      # 公司管理者只看自己公司（A-15）
+        pending = [a for a in pending if a.get("tenant_code") == scope_code]
+        active = [a for a in active if a.get("tenant_code") == scope_code]
+    names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "維運",
+             "操作稽核", "管理者"]
+    shown = AO.allowed_tabs(me, names)
+    st.caption(f"權限：{AO.scope_of(me)}（{AO.SCOPES[AO.scope_of(me)]}）" + (f"｜公司 {scope_code}" if scope_code else ""))
+    tabs = dict(zip(shown, st.tabs(shown)))
+    dummy = st.empty()
+    overview_tab = tabs.get("總覽", dummy)
+    invites = tabs.get("邀請碼", dummy)
+    requests = tabs.get(names[2], dummy)
+    accounts = tabs.get(names[3], dummy)
+    companies = tabs.get("公司管理", dummy)
+    status = tabs.get("系統狀態", dummy)
+    ops_tab = tabs.get("維運", dummy)
+    audit_tab = tabs.get("操作稽核", dummy)
+    admins_tab = tabs.get("管理者", dummy)
+    if "總覽" in tabs:
+        with overview_tab:
+            _admin_overview(conn)
+    if "維運" in tabs:
+        with ops_tab:
+            _ops_panel(conn)
+    if "操作稽核" in tabs:
+        with audit_tab:
+            _audit_panel(conn)
+    if "邀請碼" in tabs:
+        with invites:
+            from .invite_ui import invite_panel
+            invite_panel(conn, {"admin": True, "name": _admin_actor()["name"]}, key="admin_inv")
+            _invite_tracking(conn, scope_code)
+    if names[2] not in tabs:
+        return _rest_tabs(conn, tabs, names, companies, status, admins_tab)
     with requests:
         if pending:
             st.info("開通前請向員工本人確認申請。開通後即取得名單上的職務權限。")
@@ -368,20 +401,192 @@ def _account_list(conn) -> None:
     with accounts:
         if not active:
             st.info("目前沒有已開通的帳號。")
-        for a in active:
-            with st.container(border=True):
-                details, action = st.columns([4, 1], vertical_alignment="center")
-                details.text(f"{a['name']}（{a['role']}）｜{a['tenant_name']}")
-                note = "" if a["active"] else "　已離職，不能登入"
-                details.caption(f"帳號：{a['username']}{note}")
-                if action.button("停用", key=f"rm_{a['staff_id']}_{a['username']}"):
-                    _act(lambda: A.remove_account(conn, a["staff_id"]), conn, a["staff_id"])
-    with companies:
-        _company_admin(conn)
-    with status:
-        _system_status(conn)
-    with admins_tab:
-        _admins_panel(conn)
+        f1, f2, f3 = st.columns(3)        # 員工搜尋（A-17）
+        kw = f1.text_input("搜尋姓名或帳號", key="acc_kw")
+        comp = f2.selectbox("公司", ["全部"] + sorted({a["tenant_name"] for a in active}), key="acc_c")
+        role = f3.selectbox("職務", ["全部"] + sorted({a["role"] for a in active}), key="acc_r")
+        flt = [a for a in active if (not kw or kw in a["name"] or kw in (a["username"] or ""))
+               and comp in ("全部", a["tenant_name"]) and role in ("全部", a["role"])]
+        st.caption(f"符合 {len(flt)}／{len(active)} 個帳號")
+        for a in flt:
+            _account_card(conn, a)
+    _rest_tabs(conn, tabs, names, companies, status, admins_tab)
+
+
+def _rest_tabs(conn, tabs, names, companies, status, admins_tab) -> None:
+    if "公司管理" in tabs:
+        with companies:
+            _company_admin(conn)
+    if "系統狀態" in tabs:
+        with status:
+            _system_status(conn)
+    if "管理者" in tabs:
+        with admins_tab:
+            _admins_panel(conn)
+
+
+def _account_card(conn, a) -> None:
+    """帳號編輯（A-05）：員工 ID、停權／復權、交接，停用前先看影響（A-07）。"""
+    from . import admin_ops as AO
+    with st.container(border=True):
+        details, action = st.columns([4, 1], vertical_alignment="center")
+        details.text(f"{a['name']}（{a['role']}）｜{a['tenant_name']}")
+        note = "" if a["active"] else "　已離職，不能登入"
+        details.caption(f"員工 ID {a['staff_id']}｜帳號：{a['username']}{note}")
+        with action.popover("編輯", width="stretch"):
+            st.caption("姓名、職務、信箱在「公司管理 → 修改／停用」的人員名單修改；改名會保留同一個員工 ID，帳號與舊紀錄不會失效。")
+            tid = conn.execute("SELECT tenant_id FROM staff WHERE id=?", (a["staff_id"],)).fetchone()["tenant_id"]
+            imp = AO.staff_impact(conn, tid, a["name"])
+            st.caption(f"影響：進行中案件 {len(imp['進行中案件'])} 件、待核准報價 {imp['待核准報價']}、未結交辦 {imp['未結交辦']}"
+                       + (f"（{'、'.join(imp['進行中案件'][:5])}）" if imp["進行中案件"] else ""))
+            others = [r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND active=1 AND role='業務'"
+                                                      " AND name!=? ORDER BY name", (tid, a["name"]))]
+            if imp["進行中案件"] and others:
+                to = st.selectbox("交接給", others, key=f"ho_to_{a['staff_id']}")
+                why = st.text_input("交接原因", key=f"ho_why_{a['staff_id']}")
+                if st.button("交接進行中案件", key=f"ho_go_{a['staff_id']}"):
+                    from . import team as TM
+                    try:
+                        n = TM.handover(conn, tid, a["name"], to, _admin_actor()["name"], "總經理", why or "管理後台交接")
+                        st.session_state[_FLASH] = f"已把 {n} 件案件交接給 {to}"
+                        st.rerun()
+                    except CaseError as e:
+                        st.error(str(e))
+            sure = st.checkbox("我已看過影響，確定停權", key=f"rm_sure_{a['staff_id']}")
+            if st.button("停權（不能登入）", key=f"rm_{a['staff_id']}_{a['username']}", disabled=not sure):
+                _act(lambda: A.remove_account(conn, a["staff_id"]), conn, a["staff_id"])
+
+
+def _invite_tracking(conn, scope_code) -> None:
+    """邀請寄送追蹤（A-10）：發碼時間、到期、是否已首次登入；重發不顯示舊碼。"""
+    import pandas as pd
+    rows = []
+    for r in conn.execute("SELECT s.*, t.code, t.name AS tn FROM staff s JOIN tenants t ON t.id=s.tenant_id WHERE s.active=1"
+                          + (" AND t.code=?" if scope_code else "") + " ORDER BY t.id, s.name",
+                          (scope_code,) if scope_code else ()):
+        if not (r["invite_expires_at"] or r["account_status"]):
+            continue
+        issued = conn.execute("SELECT MAX(at) FROM events WHERE tenant_id=? AND kind='產生邀請碼' AND detail LIKE ?",
+                              (r["tenant_id"], f'%"{r["name"]}"%')).fetchone()[0]
+        first = conn.execute("SELECT MIN(at) FROM events WHERE tenant_id=? AND kind='登入成功' AND actor=?",
+                             (r["tenant_id"], r["name"])).fetchone()[0]
+        exp = r["invite_expires_at"] or ""
+        rows.append({"公司": r["tn"], "姓名": r["name"], "發碼時間（UTC）": (issued or "")[:16],
+                     "到期（UTC）": exp[:16].replace("T", " "), "帳號狀態": r["account_status"] or "未開通",
+                     "首次登入（UTC）": (first or "尚未登入")[:16]})
+    if rows:
+        st.markdown("**邀請追蹤**")
+        st.caption("邀請碼只在產生當下顯示一次；重發會產生新碼並使舊碼失效，不會再顯示舊碼。")
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+def _admin_overview(conn) -> None:
+    """後台總覽（A-01）：公司、帳號、待辦與服務狀態，附最後檢查時間；未檢查的服務顯示「未檢查」。"""
+    import pandas as pd
+
+    from . import admin_ops as AO
+    ov = AO.overview(conn)
+    st.caption(f"檢查時間：{ov['檢查時間']}｜未解除異常 {ov['未解除異常']} 件")
+    st.dataframe(pd.DataFrame(ov["公司"]), hide_index=True, width="stretch")
+    st.markdown("**服務狀態**（依最近一次實際檢查，不從按鈕存在推論）")
+    st.dataframe(pd.DataFrame([{"服務": k, **v} for k, v in ov["服務"].items()]), hide_index=True, width="stretch")
+    from . import app_settings as AS2
+    from .runtime import secret
+    mode = AS2.mail_settings(conn).mode
+    st.caption(f"環境：寄信模式「{AS2.MAIL_MODES.get(mode, mode)}」｜示範工具 "
+               f"{'開啟' if str(secret('DEMO_TOOLS') or 'true').lower() != 'false' else '關閉'}"
+               "｜展示與測試模式只寄到測試信箱，不會寄給客戶")
+
+
+def _ops_panel(conn) -> None:
+    """維運（A-11、A-12、A-21、A-22、A-25、A-27、A-30）。"""
+    import pandas as pd
+
+    from . import admin_ops as AO
+    st.markdown("**資料存放位置**")
+    st.dataframe(pd.DataFrame(AO.PERSISTENCE), hide_index=True, width="stretch")
+    st.markdown("**備份還原演練**")
+    st.caption("從 Supabase 下載 latest.db 還原成暫存副本（不動正式資料），逐表比對帳號、案件、報價、核准與附件筆數。")
+    if st.button("執行還原演練", key="drill"):
+        from .runtime import db_syncer, get_conn
+        sy = db_syncer()
+        try:
+            if sy.store is None:
+                raise CaseError("沒有 Supabase 設定，無法下載備份")
+            from .db_sync import LATEST
+            rows = AO.restore_drill(get_conn(), sy.store.download(LATEST) or b"")
+            ok = all(r["結果"] != "不一致" for r in rows)
+            AO.record_check(conn, "備份還原演練", ok, "逐表比對完成" if ok else "有資料表筆數不一致",
+                            _admin_actor()["name"])
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        except (CaseError, Exception) as e:  # noqa: BLE001
+            AO.record_check(conn, "備份還原演練", False, f"{type(e).__name__}: {e}"[:200], _admin_actor()["name"])
+            st.error(f"演練失敗：{e}")
+    st.caption("最近一次演練：" + " ".join(f"{k} {v}" for k, v in AO.last_check(conn, "備份還原演練").items() if v))
+    st.markdown("**系統異常**（相同來源合併計數）")
+    inc = AO.incidents(conn)
+    if inc:
+        st.dataframe(pd.DataFrame(inc).drop(columns=["id"]), hide_index=True, width="stretch")
+        open_inc = [i for i in inc if not i["解除時間"]]
+        if open_inc:
+            c1, c2, c3 = st.columns([2, 3, 1], vertical_alignment="bottom")
+            pick = c1.selectbox("異常", open_inc, format_func=lambda r: f"#{r['id']} {r['來源']}", key="inc_pick")
+            note = c2.text_input("處理說明", key="inc_note")
+            if c3.button("標記解除", key="inc_ok"):
+                try:
+                    AO.resolve_incident(conn, pick["id"], _admin_actor()["name"], note)
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
+    else:
+        st.caption("目前沒有異常紀錄。")
+    st.markdown("**排程執行歷程**")
+    st.dataframe(pd.DataFrame(AO.schedule_history(conn)), hide_index=True, width="stretch")
+    st.markdown("**AI 用量**（Gemini；模型由 Secrets 的 GEMINI_MODEL 設定，每人每小時上限見 AI_HOURLY_LIMIT）")
+    st.dataframe(pd.DataFrame(AO.ai_usage(conn)), hide_index=True, width="stretch")
+    st.markdown("**維護模式**")
+    mt = AO.maintenance(conn)
+    if mt:
+        st.warning(f"維護中：{mt['服務']}｜預計恢復 {mt['預計恢復'] or '未定'}（{mt['設定人']}）")
+    m1, m2, m3 = st.columns([2, 2, 1], vertical_alignment="bottom")
+    svc = m1.text_input("影響服務", value=(mt or {}).get("服務", ""), key="mt_s", placeholder="例如：收信與週報同步")
+    eta = m2.text_input("預計恢復時間", value=(mt or {}).get("預計恢復", ""), key="mt_e", placeholder="例如：今天 18:00")
+    if m3.button("結束維護" if mt else "開始維護", key="mt_go"):
+        try:
+            AO.set_maintenance(conn, not mt, svc, eta, _admin_actor()["name"])
+            st.rerun()
+        except CaseError as e:
+            st.error(str(e))
+    st.markdown("**公司活躍度**（近 30 天）")
+    from datetime import date, timedelta
+    st.dataframe(pd.DataFrame(AO.activity(conn, date.today() - timedelta(days=30), date.today())), hide_index=True,
+                 width="stretch")
+    st.markdown("**版本與更新紀錄**")
+    from pathlib import Path
+    cl = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
+    if cl.exists():
+        st.caption("最近的更新（完整紀錄見 CHANGELOG.md；回復版本請在 GitHub 還原對應 commit 後重新部署）")
+        st.code("\n".join(cl.read_text(encoding="utf-8").splitlines()[:25]), language="markdown")
+    rep = AO.ops_report(conn)
+    st.download_button("下載維運報告（JSON）", json.dumps(rep, ensure_ascii=False, indent=2, default=str),
+                       "維運報告.json", "application/json")
+
+
+def _audit_panel(conn) -> None:
+    """操作稽核（A-13）：登入、權限與資料變更的時間、操作者與影響範圍。"""
+    import pandas as pd
+
+    from . import admin_ops as AO
+    c1, c2, c3, c4 = st.columns(4)
+    grp = c1.selectbox("類別", ["全部"] + list(AO.AUDIT_GROUPS), key="au_g")
+    ts = [dict(r) for r in conn.execute("SELECT id, name FROM tenants ORDER BY id")]
+    t = c2.selectbox("公司", [None] + ts, format_func=lambda r: "全部" if r is None else r["name"], key="au_t")
+    who = c3.text_input("操作者", key="au_w")
+    days = c4.number_input("最近幾天", 1, 365, 30, key="au_d")
+    rows = AO.audit(conn, "" if grp == "全部" else grp, t["id"] if t else None, who, int(days))
+    st.caption(f"共 {len(rows)} 筆（最多顯示 500 筆）")
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
 def _admins_panel(conn) -> None:
@@ -430,6 +635,21 @@ def _admins_panel(conn) -> None:
             st.error(str(e))
     act = [r for r in rows if r["狀態"] != "已撤銷"]
     if act:
+        from . import admin_ops as AO
+        st.markdown("**管理者權限分級**")
+        st.caption("；".join(f"{k}：{v}" for k, v in AO.SCOPES.items()))
+        c1, c2, c3, c4 = st.columns([2, 1, 1, 1], vertical_alignment="bottom")
+        who = c1.selectbox("管理者", act, format_func=lambda r: f"{r['姓名']}（{r['信箱']}）", key="sc_who")
+        sc = c2.selectbox("權限", list(AO.SCOPES), key="sc_scope")
+        codes = [r["code"] for r in conn.execute("SELECT code FROM tenants ORDER BY id")]
+        tc = c3.selectbox("公司（公司管理者）", [""] + codes, key="sc_code", disabled=sc != "公司")
+        if c4.button("套用權限", key="sc_go"):
+            try:
+                AO.set_scope(conn, who["id"], sc, tc, me)
+                st.session_state[_FLASH] = f"已設定 {who['姓名']} 為{sc}管理者（下次登入生效）"
+                st.rerun()
+            except CaseError as e:
+                st.error(str(e))
         pick = st.selectbox("撤銷管理者", act, format_func=lambda r: f"{r['姓名']}（{r['信箱']}）", key="admin_rv")
         sure = st.checkbox(f"確定撤銷 {pick['姓名']}", key=f"admin_rv_sure_{pick['id']}")
         if st.button("撤銷", disabled=not sure, key="admin_rv_go"):
@@ -536,6 +756,11 @@ def _system_status(conn) -> None:
             rows = run(secret)
         for r in rows:
             (st.success if r["ok"] else st.error)(f"{r['項目']}：{r['結果']}")
+        from . import admin_ops as AO
+        bad = [r["項目"] for r in rows if not r["ok"]]
+        AO.record_check(conn, "Supabase", not bad, "全部通過" if not bad else "未通過：" + "、".join(bad), _admin_actor()["name"])
+    from . import admin_ops as AO
+    st.caption("最近檢查：" + "｜".join(f"{k} {v}" for k, v in AO.last_check(conn, "Supabase").items() if v))
     st.markdown("**帳號同步**")
     st.caption("把本機有密碼、但 Supabase 帳號資料表還沒有的帳號寫上去（已在 Supabase 的不覆蓋）。App 啟動時也會自動做。")
     if st.button("把帳號寫入 Supabase", key="sb_push"):
@@ -544,8 +769,10 @@ def _system_status(conn) -> None:
         try:
             n = cred_store.push_missing(get_conn(), credential_store())
             st.success(f"已寫入 {n} 個帳號。" if n else "Supabase 已有全部帳號，沒有需要寫入的。")
+            AO.record_check(conn, "帳號同步", True, f"寫入 {n} 個帳號", _admin_actor()["name"])
         except Exception as e:  # noqa: BLE001
             st.error(f"寫入失敗：{type(e).__name__}")
+            AO.record_check(conn, "帳號同步", False, type(e).__name__, _admin_actor()["name"])
     _gemini_check(secret)
     _mail_admin(conn, secret)
     _date_and_rules_admin(conn)
@@ -587,10 +814,19 @@ def _gemini_check(secret) -> None:
             with st.spinner("測試中…"):
                 out = AX.call_gemini("請只回答 OK 兩個字母。", key, model, timeout=30, as_json=False)
             used = AX._working.get(model, model)
+            from . import admin_ops as AO
+            AO.record_check(get_conn_safe(), "Gemini", True, f"模型 {used}", _admin_actor()["name"])
             st.success(f"連線正常：模型 {used}，回應「{out.strip()[:20]}」，耗時 {time.monotonic() - t:.1f} 秒。"
                        + ("" if used == model else f"設定的 {model} 不能用，建議把 GEMINI_MODEL 改成 {used} 或刪掉。"))
         except CaseError as e:
             st.error(str(e))
+            from . import admin_ops as AO
+            AO.record_check(get_conn_safe(), "Gemini", False, str(e)[:200], _admin_actor()["name"])
+
+
+def get_conn_safe():
+    from .runtime import get_conn
+    return get_conn()
 
 
 def _date_and_rules_admin(conn) -> None:
@@ -606,6 +842,9 @@ def _date_and_rules_admin(conn) -> None:
     modes = list(WD.MODES)
     pick = st.radio("日期模式", modes, index=modes.index(cur), horizontal=True, format_func=WD.MODES.__getitem__,
                     key="date_mode_pick")
+    if pick != cur:
+        st.info(f"切換差異：所有待辦、逾期、週報與預測的基準日會從 {WD.MODES[cur]} 改為 {WD.MODES[pick]}，"
+                "逾期天數與提醒會重新計算；資料本身不變。")
     if pick != cur and st.button("套用日期模式", key="date_mode_go", type="primary"):
         try:
             WD.set_mode(conn, pick, _admin_actor()["name"])
@@ -634,6 +873,22 @@ def _date_and_rules_admin(conn) -> None:
                 st.rerun()
             except Exception as e:  # noqa: BLE001
                 st.error(str(e))
+    others = [x for x in tenants if x["id"] != t["id"]]
+    if others:
+        with st.expander(f"把 {t['name']} 的規則套用到其他公司（先預覽差異）"):
+            from . import admin_ops as AO
+            dst = st.multiselect("套用到", others, format_func=lambda r: r["name"], key="rule_dst")
+            if dst:
+                diff = AO.preview_rules(conn, t["id"], [d["id"] for d in dst])
+                if diff:
+                    import pandas as pd
+                    st.dataframe(pd.DataFrame(diff), hide_index=True, width="stretch")
+                else:
+                    st.caption("規則都相同，不需要套用。")
+                if diff and st.button(f"確認套用到 {len(dst)} 家", key="rule_apply"):
+                    AO.apply_rules(conn, t["id"], [d["id"] for d in dst], _admin_actor()["name"])
+                    st.session_state[_FLASH] = "已套用；未選的公司保留原設定"
+                    st.rerun()
 
 
 def _mail_admin(conn, secret) -> None:
@@ -648,6 +903,11 @@ def _mail_admin(conn, secret) -> None:
     modes = list(AS.MAIL_MODES)
     pick = st.radio("寄信模式", modes, index=modes.index(cur) if cur in modes else 0, horizontal=True,
                     format_func=AS.MAIL_MODES.__getitem__, key="mail_mode_pick")
+    if pick != cur:       # 切換前顯示差異（A-14）
+        who_gets = {"dryrun": "不寄出，只產生預覽", "test": "只寄到 Secrets 的測試信箱 MAIL_TEST_TO",
+                    "live": "寄給客戶本人（正式）"}
+        st.info(f"切換差異：寄件對象「{who_gets.get(cur, cur)}」→「{who_gets.get(pick, pick)}」；"
+                "影響全部公司，排程自動寄送也會跟著改。")
     if pick == "live" and cur != "live":
         st.warning("正式寄出會真的寄給客戶。")
     if pick != cur and st.button("套用寄信模式", key="mail_mode_go", type="primary"):
@@ -677,12 +937,28 @@ def _mail_admin(conn, secret) -> None:
             mins = c4.number_input("自動收信間隔（分，0＝關）", 0, 1440,
                                    int(AS.auto_fetch_minutes(conn, t["id"], secret("AUTO_FETCH_MINUTES")) or 0),
                                    key=f"mb_min_{t['id']}")
-            if st.button("儲存", key=f"mb_save_{t['id']}"):
+            b1, b2 = st.columns(2)
+            if b1.button("儲存", key=f"mb_save_{t['id']}"):
                 try:
                     AS.set_mailbox(conn, t["id"], on, folder, int(days), int(mins), _admin_actor()["name"])
                     st.success("已儲存。")
                 except CaseError as e:
                     st.error(str(e))
+            from . import admin_ops as AO
+            if b2.button("測試收信連線", key=f"mb_test_{t['id']}", disabled=box is None,
+                         help="只登入信箱再登出，不下載信件" if box else "收信未開啟"):
+                from .mail_fetch import _connect
+                try:
+                    im = _connect(box)
+                    im.logout()
+                    AO.record_check(conn, "收信", True, "登入成功", _admin_actor()["name"], t["id"])
+                    st.success("收信連線正常。")
+                except Exception as e:  # noqa: BLE001
+                    AO.record_check(conn, "收信", False, type(e).__name__, _admin_actor()["name"], t["id"])
+                    st.error(f"收信連線失敗：{type(e).__name__}")
+            lc = AO.last_check(conn, "收信", t["id"])
+            st.caption(f"收信狀態：{lc['狀態']}" + (f"｜最後檢查 {lc['最後檢查']}｜最後成功 {lc['最後成功']}" if lc["最後檢查"] else "")
+                       + "｜展示與測試模式不寄正式郵件")
 
 
 def _company_admin(conn) -> None:
@@ -718,8 +994,7 @@ def _company_admin(conn) -> None:
         st.warning("還沒有任何產業設定檔，請先到員工工作區「設定管理」上傳產業設定檔。")
         return
     st.caption("新增的公司會寫進「試用客戶設定.xlsx」，舊版自動備份。新產業請先上傳該產業的設定檔。"
-               "要讓主管週報同步到 Google 試算表，還要把客戶代碼加進 GitHub 變數 SHEETS_TENANT_CODE"
-               "（公司有案件後再加，否則同步驗證會失敗）。")
+               "週報同步在「修改／停用」直接開關，不需要改 GitHub 變數；沒有案件的公司也能先開啟（同步時寫入空白週報）。")
 
     manual, upload, edit = st.tabs(["逐筆輸入", "上傳 Excel 匯入", "修改／停用"])
     with manual:
@@ -748,7 +1023,7 @@ def _company_admin(conn) -> None:
                 st.error(f"沒有新增：{e}")
 
     with upload:
-        st.write("用範本填好公司與人員後上傳，可一次新增多家。任何一家有錯就全部不寫入。")
+        st.write("用範本填好公司與人員後上傳，可一次新增多家。上傳後會逐列檢查，可選擇全部通過才匯入，或只匯入通過的公司。")
         st.download_button("下載匯入範本", T.import_template(), "新增公司匯入範本.xlsx",
                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         up = st.file_uploader("上傳匯入檔（.xlsx）", type=["xlsx"], key="tenant_import")
@@ -777,13 +1052,19 @@ def _company_admin(conn) -> None:
             except ValueError as e:
                 st.error(str(e))
             else:
-                st.dataframe(pd.DataFrame([{"客戶代碼": t["code"], "公司名稱": t["name"], "產業": t["industry"],
-                                            "信箱網域": t["email_domain"],
-                                            "人員": "、".join(f"{p['name']}（{p['role']}）" for p in s)}
-                                           for t, s in entries]), hide_index=True, width="stretch")
-                if st.button(f"確認匯入 {len(entries)} 家公司", type="primary"):
+                from . import admin_ops as AO
+                good, report = AO.check_import(entries, industries, list(cfg.tenants))
+                bad = [r for r in report if r["結果"] == "錯誤"]
+                st.markdown(f"**逐列檢查**：通過 {len(good)} 家、錯誤 {len(bad)} 家")
+                st.dataframe(pd.DataFrame(report), hide_index=True, width="stretch")
+                if bad:
+                    st.warning("有錯誤的列請修正 Excel 後重新上傳（或存成草稿稍後再改）；也可以只匯入通過的公司。")
+                how = st.radio("匯入方式", ["全部通過才匯入", "只匯入通過的公司"], horizontal=True, key="imp_how",
+                               disabled=not good)
+                n = len(entries) if how == "全部通過才匯入" else len(good)
+                if st.button(f"確認匯入 {n} 家公司", type="primary", disabled=(how == "全部通過才匯入" and bool(bad)) or not good):
                     try:
-                        _apply_new_tenants(conn, entries, industries, clear_draft=True)
+                        _apply_new_tenants(conn, entries if how == "全部通過才匯入" else good, industries, clear_draft=True)
                     except ValueError as e:
                         st.error(f"沒有匯入：{e}")
 
@@ -804,6 +1085,13 @@ def _quota_panel(conn) -> None:
         st.dataframe(pd.DataFrame([{"公司": f"{t['name']}（{t['code']}）", "本月已匯入": Q.used(conn, t["id"]),
                                     "額度": Q.limit(conn, t["id"]), "剩餘": Q.remaining(conn, t["id"])} for t in ts]),
                      hide_index=True, width="stretch")
+        from datetime import date as _d
+        nxt = (_d.today().replace(day=1) + __import__("datetime").timedelta(days=32)).replace(day=1)
+        st.caption(f"下次重置：{nxt}（UTC）")
+        for x in ts:
+            lim, rem = Q.limit(conn, x["id"]), Q.remaining(conn, x["id"])
+            if lim and rem <= max(1, lim // 10):
+                st.warning(f"{x['name']} 本月額度接近上限：剩 {rem}／{lim} 份")
         c1, c2, c3 = st.columns([2, 1, 1], vertical_alignment="bottom")
         t = c1.selectbox("公司", ts, format_func=lambda r: f"{r['name']}（{r['code']}）", key="quota_t")
         v = c2.number_input("每月額度（份）", 0, 100000, Q.limit(conn, t["id"]), key=f"quota_v_{t['id']}")
@@ -840,6 +1128,19 @@ def _edit_tenant(conn, cfg, industries, counts) -> None:
         st.session_state[_FLASH] = f"{t['name']}（{code}）已{message[:2]}。設定檔舊版備份在 config/history/。"
         st.rerun()
 
+    from . import admin_ops as AO
+    tid0 = conn.execute("SELECT id FROM tenants WHERE code=?", (code,)).fetchone()
+    tid0 = tid0["id"] if tid0 else None
+    with st.container(border=True):
+        sync_on = code in AO.sheets_codes(conn)
+        v = st.toggle("主管週報同步到 Google 試算表", value=sync_on, key=f"sync_{code}",
+                      help="排程會依這個開關決定要同步哪些公司；沒有案件時寫入空白週報，不會讓同步失敗")
+        if v != sync_on:
+            AO.set_sheets_sync(conn, code, v, _admin_actor()["name"])
+            st.rerun()
+        with st.expander("初始化進度"):
+            st.dataframe(pd.DataFrame(AO.init_progress(conn, cfg, code)), hide_index=True, width="stretch")
+    ids = AO.staff_ids(conn, tid0) if tid0 else {}
     with st.form(f"edit_tenant_{code}", border=False):
         c1, c2 = st.columns(2)
         name = c1.text_input("公司名稱", value=t["name"])
@@ -849,31 +1150,58 @@ def _edit_tenant(conn, cfg, industries, counts) -> None:
                                 help=f"已有 {n_cases} 件案件，不能更換產業" if n_cases else None)
         domain = st.text_input("信箱網域（選填）", value=t["email_domain"])
         st.markdown("**人員名單**")
-        st.caption("刪掉的人會改為離職，不能再登入或核准；改名等於刪掉舊名、新增新名（舊帳號會失效）。")
+        st.caption("每位員工有固定的員工 ID：直接修改姓名即為改名，帳號、密碼、案件、業績與核准紀錄都會保留。"
+                   "刪掉整列的人會改為離職，不能再登入或核准（儲存前會先列出影響）。")
         staff = st.data_editor(
-            pd.DataFrame([{"姓名": p["name"], "職務": p["role"], "信箱": p["email"] or ""} for p in t["staff"]]
-                         or [{"姓名": "", "職務": "業務主管", "信箱": ""}]),
+            pd.DataFrame([{"員工ID": ids.get(p["name"]), "姓名": p["name"], "職務": p["role"], "信箱": p["email"] or ""}
+                          for p in t["staff"]] or [{"員工ID": None, "姓名": "", "職務": "業務主管", "信箱": ""}]),
             num_rows="dynamic", hide_index=True, width="stretch", key=f"edit_staff_{code}",
-            column_config={"職務": st.column_config.SelectboxColumn("職務", options=list(T.ROLES), required=True)})
+            column_config={"職務": st.column_config.SelectboxColumn("職務", options=list(T.ROLES), required=True),
+                           "員工ID": st.column_config.NumberColumn("員工ID", disabled=True, help="新增的人儲存後才會有 ID")})
+        sure = st.checkbox("我已確認上方列出的離職影響", key=f"edit_sure_{code}")
         saved = st.form_submit_button("儲存修改", type="primary")
+    recs = staff.fillna("").to_dict("records")
+    by_id = {int(r["員工ID"]): str(r["姓名"]).strip() for r in recs
+             if r.get("員工ID") not in ("", None) and str(r.get("姓名") or "").strip()}
+    renames = {sid: nm for sid, nm in by_id.items() if nm and nm != next((k for k, v in ids.items() if v == sid), nm)}
+    removed = [p["name"] for p in t["staff"] if ids.get(p["name"]) not in by_id]
+    if renames:
+        inv = {v: k for k, v in ids.items()}
+        st.info("改名（保留員工 ID）：" + "、".join(f"{inv.get(i)} → {n}" for i, n in renames.items()))
+    if removed and tid0:
+        for nm in removed:
+            imp = AO.staff_impact(conn, tid0, nm)
+            st.warning(f"{nm} 將改為離職：進行中案件 {len(imp['進行中案件'])} 件、待核准報價 {imp['待核准報價']}、"
+                       f"未結交辦 {imp['未結交辦']}。" + ("建議先到「已開通」交接案件。" if imp["進行中案件"] else ""))
     if saved:
-        people = [{"name": r.get("姓名"), "role": r.get("職務"), "email": r.get("信箱")}
-                  for r in staff.fillna("").to_dict("records")]
+        if removed and not sure:
+            st.error("有人會改為離職，請先勾選「我已確認上方列出的離職影響」再儲存。")
+            return
+        people = [{"name": r.get("姓名"), "role": r.get("職務"), "email": r.get("信箱")} for r in recs]
         try:
+            for sid, nm in renames.items():          # 先在資料庫改名，再寫設定檔（設定檔以姓名比對）
+                AO.rename_staff(conn, tid0, sid, nm, _admin_actor()["name"])
             T.update_tenant(code, {"name": name, "industry": t["industry"] if n_cases else industry,
                                    "email_domain": domain}, people, industries, cfg_dir, n_cases)
-            done("修改試用公司", name=name)
-        except ValueError as e:
+            for sid in renames:
+                warn = save_staff(conn, sid)
+                if warn:
+                    st.session_state["admin_sync_warn"] = warn
+            done("修改試用公司", name=name, renamed=len(renames), removed=removed)
+        except (ValueError, CaseError) as e:
             st.error(f"沒有儲存：{e}")
 
     with st.expander("停用這家公司"):
         st.warning(f"停用後 {t['name']} 會從試用名單移除，員工無法登入。資料庫裡的 {n_cases} 件案件與紀錄都會保留；"
-                   "之後用相同客戶代碼重新新增即可恢復。若代碼在 GitHub 變數 SHEETS_TENANT_CODE 裡，請一併移除，"
-                   "否則週報同步會失敗。")
+                   "之後用相同客戶代碼重新新增即可恢復。停用時會自動關閉週報同步。")
+        if tid0:
+            imp = AO.tenant_impact(conn, tid0)
+            st.dataframe(pd.DataFrame([{"項目": k, "數量": v} for k, v in imp.items()]), hide_index=True, width="stretch")
         sure = st.checkbox(f"我確定要停用 {t['name']}（{code}）", key=f"sure_{code}")
         if st.button("停用", disabled=not sure, key=f"remove_{code}"):
             try:
                 T.remove_tenant(code, industries, cfg_dir)
+                AO.set_sheets_sync(conn, code, False, _admin_actor()["name"])
                 done("停用試用公司", cases_kept=n_cases)
             except ValueError as e:
                 st.error(f"沒有停用：{e}")

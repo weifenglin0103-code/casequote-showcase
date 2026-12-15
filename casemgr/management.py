@@ -44,12 +44,19 @@ def remaining_workdays(cfg, d: date) -> int:
 
 
 # ---------- 目標 ----------
-def set_target(conn, tenant_id: int, month: str, amount: int, actor: str, role: str, owner: str = "") -> None:
+def set_target(conn, tenant_id: int, month: str, amount: int, actor: str, role: str, owner: str = "",
+               reason: str = "") -> None:
     if role not in MANAGER_ROLES:
         raise CaseError("只有業務主管或總經理可以設定目標")
     if amount < 0:
         raise CaseError("目標金額不可為負數")
     date.fromisoformat(month + "-01")
+    old = target(conn, tenant_id, month, owner)
+    if old is not None and old != int(amount) and not (reason or "").strip():
+        raise CaseError("調整既有目標請寫明原因（會保留舊目標，歷史達成率才能重現）")
+    if old != int(amount):     # 目標版本（G3-11）
+        conn.execute("INSERT INTO target_history (tenant_id, month, owner, old_amount, new_amount, reason, actor)"
+                     " VALUES (?,?,?,?,?,?,?)", (tenant_id, month, owner, old, int(amount), (reason or "").strip(), actor))
     conn.execute("INSERT INTO sales_targets (tenant_id, month, owner, amount, set_by) VALUES (?,?,?,?,?)"
                  " ON CONFLICT(tenant_id, month, owner) DO UPDATE SET amount=excluded.amount, set_by=excluded.set_by",
                  (tenant_id, month, owner, int(amount), actor))
@@ -60,6 +67,38 @@ def target(conn, tenant_id: int, month: str, owner: str = "") -> Optional[int]:
     r = conn.execute("SELECT amount FROM sales_targets WHERE tenant_id=? AND month=? AND owner=?",
                      (tenant_id, month, owner)).fetchone()
     return int(r["amount"]) if r else None
+
+
+def target_history(conn, tenant_id: int, month: str = "") -> list[dict]:
+    sql = ("SELECT month AS 月份, CASE owner WHEN '' THEN '（團隊）' ELSE owner END AS 對象, old_amount AS 舊目標,"
+           " new_amount AS 新目標, COALESCE(reason,'') AS 原因, actor AS 調整人, at AS 時間 FROM target_history WHERE tenant_id=?")
+    args: list = [tenant_id]
+    if month:
+        sql += " AND month=?"
+        args.append(month)
+    return [dict(r) for r in conn.execute(sql + " ORDER BY id DESC", args)]
+
+
+def target_allocation(conn, tenant_id: int, period: str) -> dict:
+    """分層目標（G3-10）：期間可為 YYYY、YYYY-Qn 或 YYYY-MM；比較團隊目標與個人目標合計的分配差額。"""
+    if len(period) == 4:
+        months = [f"{period}-{m:02d}" for m in range(1, 13)]
+    elif "Q" in period:
+        y, q = period.split("-Q")
+        months = [f"{y}-{m:02d}" for m in range(3 * int(q) - 2, 3 * int(q) + 1)]
+    else:
+        months = [period]
+    rows = [dict(r) for r in conn.execute(
+        f"SELECT owner, SUM(amount) AS amt FROM sales_targets WHERE tenant_id=? AND month IN ({','.join('?' * len(months))})"
+        " GROUP BY owner", (tenant_id, *months))]
+    team = next((r["amt"] for r in rows if r["owner"] == ""), None)
+    people = {r["owner"]: r["amt"] for r in rows if r["owner"]}
+    alloc = sum(people.values())
+    return {"期間": period, "團隊目標": team, "個人合計": alloc, "個人": people,
+            "分配差額": (team - alloc) if team is not None else None,
+            "說明": "未設定團隊目標" if team is None else ("已全數分配" if team == alloc else
+                                                     f"尚未分配 NT$ {team - alloc:,}" if team > alloc else
+                                                     f"個人目標超出團隊 NT$ {alloc - team:,}")}
 
 
 # ---------- 報價與獲利 ----------
@@ -143,6 +182,19 @@ def expected_won(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = 
             "規則": "金額 × 成交機率（規則估算，非統計預測）；資料日期 " + as_of.isoformat()}
 
 
+def forecast_state(exp: dict) -> dict:
+    """預估成交的共用口徑（S3-04、G3-03）：個人頁、團隊、經營總覽與週報都用這個，零元與無法估算分開。"""
+    n_est, n_all = len(exp["明細"]), len(exp["明細"]) + len(exp["無法估算"])
+    if not n_all:
+        text, state = "沒有進行中案件", "無案件"
+    elif not n_est:
+        text, state = "無法估算", "無法估算"
+    else:
+        text, state = f"NT$ {exp['合計']:,}", "部分可估" if n_est < n_all else "可估"
+    return {"顯示": text, "狀態": state, "可估": n_est, "總件數": n_all,
+            "涵蓋": f"可估 {n_est}／{n_all} 件" + (f"（{round(n_est / n_all * 100)}%）" if n_all else "")}
+
+
 def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None) -> dict:
     start, _ = month_range(as_of)
     won = won_cases(conn, tenant_id, start, as_of, owner)
@@ -196,6 +248,46 @@ def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None
 
 
 # ---------- 風險訊號與決策清單 ----------
+def _budget_value(conn, cfg, tenant_id: int, case_id: int) -> int:
+    from .cases import field_views
+    for v in field_views(conn, cfg, tenant_id, case_id):
+        if v.field.code in ("budget", "budget_ex_tax"):
+            val = v.confirmed if v.status == "已確認" else v.suggested
+            try:
+                return int(float(str(val).replace(",", ""))) if val not in (None, "") else 0
+            except ValueError:
+                return 0
+    return 0
+
+
+def _needs(conn, cfg, tenant_id: int, case_id: int) -> dict:
+    from .cases import needs_breakdown
+    try:
+        return needs_breakdown(conn, cfg, tenant_id, case_id)
+    except Exception:  # noqa: BLE001 - 產業設定缺欄位時不影響風險清單
+        return {"缺漏": [], "待確認": [], "衝突": [], "已確認": []}
+
+
+ESCALATE = {"逾期天數": 2, "金額": 1_000_000}
+
+
+def escalation(item: dict, as_of: date, last_action: str = "") -> dict:
+    """主管處理中事項的升級門檻（G3-04）：逾期達 N 天，或影響金額達門檻且已逾期，就升級總經理。"""
+    od = 0
+    if item.get("期限"):
+        try:
+            od = max(0, (as_of - date.fromisoformat(item["期限"][:10])).days)
+        except ValueError:
+            od = 0
+    met, miss = [], []
+    (met if od >= ESCALATE["逾期天數"] else miss).append(f"逾期 {od}／{ESCALATE['逾期天數']} 天")
+    (met if (item.get("金額") or 0) >= ESCALATE["金額"] else miss).append(
+        f"影響金額 NT$ {(item.get('金額') or 0):,}／{ESCALATE['金額']:,}")
+    should = od >= ESCALATE["逾期天數"] or ((item.get("金額") or 0) >= ESCALATE["金額"] and od > 0)
+    return {"門檻": f"逾期 ≥ {ESCALATE['逾期天數']} 天，或金額 ≥ NT$ {ESCALATE['金額']:,} 且已逾期",
+            "已符合": "、".join(met) or "無", "尚缺": "、".join(miss) or "無", "上次處理": last_action or "尚無紀錄",
+            "建議升級": should}
+
 def risk_signals(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000_000) -> list[dict]:
     from .quotes import quote_valid_until
     from .supervision import flags
@@ -213,10 +305,32 @@ def risk_signals(conn, cfg, tenant_id: int, as_of: date, big_amount: int = 1_000
             out.append({**base, "訊號": "高風險標記", "嚴重度": 3, "原因": fl[c["id"]].get("reason") or "",
                         "建議": "確認處理進度並指定期限"})
         last = last_activity(conn, c, as_of)
-        if last and (as_of - last).days >= stall_d:
-            out.append({**base, "訊號": "案件停滯", "嚴重度": 2,
-                        "原因": f"{(as_of - last).days} 天沒有更新（最後 {last}，門檻 {stall_d} 天）",
-                        "建議": "查看停滯原因，指定下次跟進日"})
+        stalled = bool(last and (as_of - last).days >= stall_d)
+        behind = bool(last and (as_of - last).days >= rule_days(conn, tenant_id, "stale_days"))
+        # 高價值複合風險（M3-04）：預算或報價達門檻，再合併延誤、未排聯絡、衝突；只列一筆，避免重複加權
+        value = amt or _budget_value(conn, cfg, tenant_id, c["id"])
+        triggers = []
+        if behind:
+            triggers.append(f"{(as_of - last).days} 天未更新")
+        if not c["next_followup_on"]:
+            triggers.append("未排下次聯絡")
+        nb = _needs(conn, cfg, tenant_id, c["id"])
+        if nb["衝突"]:
+            triggers.append(f"需求衝突 {len(nb['衝突'])} 項")
+        if not amt and value:
+            triggers.append("尚無報價（以客戶預算估）")
+        if value and value >= big_amount and triggers:
+            out.append({**base, "金額": value, "訊號": "高價值複合風險", "嚴重度": 3,
+                        "原因": f"金額 NT$ {value:,}（門檻 NT$ {big_amount:,}）；觸發：" + "、".join(triggers),
+                        "建議": "要求業務回報並排定下次聯絡；預算不代表已成交金額", "觸發": triggers})
+        else:
+            if stalled:
+                out.append({**base, "訊號": "案件停滯", "嚴重度": 2,
+                            "原因": f"{(as_of - last).days} 天沒有更新（最後 {last}，門檻 {stall_d} 天）",
+                            "建議": "查看停滯原因，指定下次跟進日"})
+            if not c["next_followup_on"] and c["owner"]:          # 未排跟進（M3-10）：補排後自動移除
+                out.append({**base, "訊號": "未排跟進", "嚴重度": 1, "原因": "進行中案件沒有下次聯絡日",
+                            "建議": "請負責業務排定下次跟進"})
         q = latest_quote(conn, c["id"], ("已寄出",))
         if q is not None and int(q["total_incl_tax"]) >= big_amount and not q["customer_decision"]:
             until = quote_valid_until(cfg, tenant["industry"], q)
@@ -267,9 +381,10 @@ ACTION_OF = {  # 訊號 → （按鈕文字, 處理頁, 案件頁定位區塊）
     "大額報價即將失效": ("要求回報", "案件頁", "交辦"), "重要客戶久未聯絡": ("要求回報", "案件頁", "交辦"),
     "成本缺漏": ("補齊成本", "報價試算", ""), "待我核准": ("審核報價", "核准與寄送", ""),
     "風險逾期升級": ("裁決處理方式", "案件頁", "交辦"),
+    "高價值複合風險": ("要求回報", "案件頁", "交辦"), "未排跟進": ("要求排定跟進", "案件頁", "交辦"),
 }
 GM_ONLY = ("待我核准", "風險逾期升級")
-WATCH = ("高風險標記", "大額報價即將失效", "重要客戶久未聯絡", "營收集中", "業績進度落後", "案件停滯", "成本缺漏")
+WATCH = ("高價值複合風險", "未排跟進", "高風險標記", "大額報價即將失效", "重要客戶久未聯絡", "營收集中", "業績進度落後", "案件停滯", "成本缺漏")
 
 
 def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict]:
@@ -314,13 +429,25 @@ def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict
         if a["case_id"]:
             tracking.setdefault(a["case_id"], []).append(f"{a['kind']}「{a['title'][:20]}」{a['status']}（{a['owner']}，期限 {a['due_on']}）")
     is_gm = me["role"] == "總經理"
+    last_by_case = {r["case_id"]: f"{r['at'][:16]} {r['actor']}{r['kind']}" for r in conn.execute(
+        "SELECT e.case_id, e.at, e.actor, e.kind FROM events e JOIN staff s ON s.tenant_id=e.tenant_id AND s.name=e.actor"
+        " AND s.role IN ('業務主管','總經理') WHERE e.tenant_id=? AND e.case_id IS NOT NULL"
+        " AND e.id IN (SELECT MAX(e2.id) FROM events e2 JOIN staff s2 ON s2.tenant_id=e2.tenant_id AND s2.name=e2.actor"
+        " AND s2.role IN ('業務主管','總經理') WHERE e2.tenant_id=? GROUP BY e2.case_id)", (tenant_id, tenant_id))}
     for d in out:
         label, page, focus = ACTION_OF.get(d["類型"], ("開啟案件", "案件頁", ""))
         d["動作"], d["處理頁"], d["定位"] = label, page, focus
         d["追蹤"] = "；".join(tracking.get(d["case_id"], [])) if d["case_id"] else ""
         d.setdefault("歷程", "")
+        d["關聯交辦數"] = len(tracking.get(d["case_id"], [])) if d["case_id"] else 0
         if is_gm:
             d["層級"] = "待總經理決策" if d["類型"] in GM_ONLY else "僅供關注" if d["類型"] in WATCH else "主管處理中"
+            if d["層級"] == "主管處理中":
+                esc = escalation(d, as_of, last_by_case.get(d["case_id"], ""))
+                d["升級"] = esc
+                if esc["建議升級"]:
+                    d["層級"] = "待總經理決策"
+                    d["原因"] += "（已達升級門檻）"
         else:
             d["層級"] = "待我核准" if d["類型"] == "待我核准" else "待我處理"
     rank = {"待總經理決策": 0, "待我核准": 0, "待我處理": 1, "主管處理中": 2, "僅供關注": 3}
@@ -465,6 +592,51 @@ def add_receipt(conn, tenant_id: int, bill_id: int, amount: int, on: date, actor
     return cur.lastrowid
 
 
+def adjust_billing(conn, tenant_id: int, bill_id: int, kind: str, amount: int, actor: str, reason: str) -> None:
+    """折讓或取消（G3-16）：降低應收並留下原因；已收超過新應收的部分須先退款。"""
+    b = conn.execute("SELECT * FROM billing WHERE id=? AND tenant_id=?", (bill_id, tenant_id)).fetchone()
+    if b is None:
+        raise CaseError("找不到這筆款項")
+    if kind not in ("折讓", "取消"):
+        raise CaseError("調整類型只能是折讓或取消")
+    if not (reason or "").strip():
+        raise CaseError("請填寫原因")
+    new = 0 if kind == "取消" else b["amount"] - int(amount)
+    if new < 0 or (kind == "折讓" and amount <= 0):
+        raise CaseError("折讓金額需大於 0 且不超過應收")
+    got = b["received_amount"] or 0
+    if got > new:
+        raise CaseError(f"已收 {got:,} 超過調整後應收 {new:,}，請先登錄退款")
+    note = f"{b['note'] or ''}｜{kind} {b['amount'] - new:,}：{reason.strip()}".strip("｜")
+    conn.execute("UPDATE billing SET amount=?, note=?, received_on=CASE WHEN ?>=? AND ?>0 THEN received_on ELSE NULL END"
+                 " WHERE id=?", (new, note[:500], got, new, new, bill_id))
+    from .cases import log_event
+    log_event(conn, tenant_id, b["case_id"], kind, actor, item=b["kind"], before=b["amount"], after=new, reason=reason.strip())
+    conn.commit()
+
+
+def contract_ledger(conn, tenant_id: int, case_id: int, as_of: date) -> dict:
+    """逐筆核對合約、排程、開票、入帳與未收餘額（G3-07）；認列（驗收）與實收日期分開，逾期依到期日另計。"""
+    rows, left_total, overdue = [], 0, 0
+    q = latest_quote(conn, case_id)
+    contract = int(q["total_incl_tax"]) if q is not None else None
+    paid = 0
+    for b in conn.execute("SELECT * FROM billing WHERE tenant_id=? AND case_id=? ORDER BY due_on, id", (tenant_id, case_id)):
+        got = b["received_amount"] or 0
+        paid += got
+        left = b["amount"] - got
+        late = left > 0 and date.fromisoformat(b["due_on"]) < as_of
+        overdue += left if late else 0
+        left_total += left
+        rows.append({"款項": b["kind"], "應收": b["amount"], "到期日": b["due_on"], "驗收（認列）": b["accepted_on"] or "",
+                     "開票": f"{b['invoiced_on'] or ''} {b['invoice_no'] or ''}".strip(), "已收": got, "未收": left,
+                     "實收日": b["received_on"] or "", "狀態": "逾期" if late else ("已收齊" if left <= 0 else "未到期")})
+    scheduled = sum(r["應收"] for r in rows)
+    return {"合約金額": contract, "排程合計": scheduled, "已收": paid, "合約未收餘額": (contract - paid) if contract else None,
+            "排程未收": left_total, "逾期未收": overdue, "明細": rows,
+            "差異": None if contract is None else contract - scheduled}
+
+
 def receipts(conn, bill_id: int) -> list[dict]:
     return [dict(r) for r in conn.execute(
         "SELECT on_date AS 日期, amount AS 金額, COALESCE(note,'') AS 說明, created_by AS 登錄人 FROM billing_receipts"
@@ -567,3 +739,73 @@ def finance(conn, tenant_id: int, as_of: date) -> dict:
             actual.append({**d, "已收比例": f"{ratio:.0%}", "實際毛利（依已收比例）": round((p["毛利"] or 0) * ratio)})
     return {"今年成交（含稅）": won_total, "已認列營收": recognized, "已開票": invoiced, "實收": received,
             "應收未收": sum(r["amount"] for r in rows) - received, "逾期應收": overdue, "明細": rows, "實際毛利": actual}
+
+
+# ---------- 資料可信度、情境預測、決策追蹤（G3-14、G3-15、G3-17） ----------
+def data_quality(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
+    """彙整缺報價、缺成本、缺負責人、缺跟進排程與收款排程的案件，每列連回案件。"""
+    out = []
+    for c in conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE)),
+                          (tenant_id, *ACTIVE)):
+        miss = []
+        if not case_amount(conn, c["id"]):
+            miss.append("報價")
+        q = conn.execute("SELECT cost FROM quotes WHERE case_id=? AND status!='作廢' ORDER BY version DESC LIMIT 1",
+                         (c["id"],)).fetchone()
+        if q is not None and int(q["cost"] or 0) <= 0:
+            miss.append("成本")
+        if not c["owner"] or c["needs_review"]:
+            miss.append("正式負責人")
+        if not c["next_followup_on"]:
+            miss.append("下次跟進")
+        if miss:
+            out.append({"case_id": c["id"], "案號": c["case_no"], "客戶": c["company_name"], "缺少": "、".join(miss)})
+    for c in conn.execute("SELECT c.* FROM cases c WHERE c.tenant_id=? AND c.stage=? AND NOT EXISTS"
+                          " (SELECT 1 FROM billing b WHERE b.case_id=c.id)", (tenant_id, WON)):
+        out.append({"case_id": c["id"], "案號": c["case_no"], "客戶": c["company_name"], "缺少": "收款排程"})
+    return out
+
+
+SCENARIOS = {"保守": 0.7, "基準": 1.0, "樂觀": 1.2}
+
+
+def scenarios(exp: dict) -> list[dict]:
+    """保守／基準／樂觀：成交機率分別 ×0.7、×1、×1.2（上限 100%），列出假設、排除案件與涵蓋率。"""
+    fs = forecast_state(exp)
+    out = []
+    for name, k in SCENARIOS.items():
+        total = sum(round(r["含稅"] * min(100, r["成交機率"] * k) / 100) for r in exp["明細"])
+        out.append({"情境": name, "假設": f"成交機率 ×{k}（上限 100%）", "預估": total if fs["可估"] else None,
+                    "排除": f"{len(exp['無法估算'])} 件尚無報價", "涵蓋": fs["涵蓋"]})
+    return out
+
+
+def add_decision(conn, tenant_id: int, title: str, owner: str, expected: str, actor: str, role: str,
+                 case_id: Optional[int] = None) -> int:
+    if role not in MANAGER_ROLES:
+        raise CaseError("只有業務主管或總經理可以記錄決策")
+    if not (title or "").strip() or not (expected or "").strip():
+        raise CaseError("請填寫決策與預期成果")
+    cur = conn.execute("INSERT INTO decisions (tenant_id, case_id, title, owner, expected, created_by) VALUES (?,?,?,?,?,?)",
+                       (tenant_id, case_id, title.strip()[:200], owner, expected.strip()[:300], actor))
+    conn.commit()
+    return cur.lastrowid
+
+
+def close_decision(conn, tenant_id: int, did: int, actual: str, follow_up: str, actor: str) -> None:
+    if not (actual or "").strip():
+        raise CaseError("請填寫實際成果")
+    conn.execute("UPDATE decisions SET actual=?, follow_up=?, closed_at=datetime('now') WHERE id=? AND tenant_id=?",
+                 (actual.strip()[:300], (follow_up or "").strip()[:300] or None, did, tenant_id))
+    from .cases import log_event
+    log_event(conn, tenant_id, None, "決策結案", actor, decision=did)
+    conn.commit()
+
+
+def decisions_log(conn, tenant_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute(
+        "SELECT d.id, d.created_at AS 日期, d.title AS 決策, d.owner AS 執行人, d.expected AS 預期成果,"
+        " COALESCE(d.actual,'') AS 實際成果, COALESCE(d.follow_up,'') AS 後續改善, COALESCE(c.case_no,'') AS 案號,"
+        " CASE WHEN d.closed_at IS NULL THEN '追蹤中' ELSE '已結案' END AS 狀態"
+        " FROM decisions d LEFT JOIN cases c ON c.id=d.case_id WHERE d.tenant_id=? ORDER BY d.closed_at IS NOT NULL, d.id DESC",
+        (tenant_id,))]

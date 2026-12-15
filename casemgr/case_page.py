@@ -37,7 +37,9 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
     if mk["收藏"] or mk["最近"]:
         with st.container(horizontal=True):
             for r in (mk["收藏"] + [x for x in mk["最近"] if x not in mk["收藏"]])[:6]:
-                st.button(("★ " if r["starred"] else "") + f"{r['case_no']} {r['company_name']}", key=f"mk_{r['case_id']}",
+                cur_ = st.session_state.get("focus_case") == r["case_id"]
+                st.button(("目前 · " if cur_ else "收藏 · " if r["starred"] else "最近 · ") + f"{r['case_no']} {r['company_name']}",
+                          key=f"mk_{r['case_id']}",
                           type="tertiary", on_click=TU.open_case, args=(r["case_id"], "總覽"))
     case = case_picker("cp")
     cid = case["id"]
@@ -48,7 +50,8 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
     can_edit = case["owner"] == actor
     todos = [t for t in TU.T.enrich(todo_items(conn, cfg, tid, today), today) if t["case_id"] == cid]
     groups = TU.T.by_case(todos)
-    primary = groups[0]["primary"] if groups else None
+    primary = TU.for_viewer(conn, tid, actor, groups[0]["primary"]) if groups else None
+    cnt = TU.T.split_counts(todos, actor, TU.managers_of(conn, tid))
     waiting = [t for t in todos if t["分類"] == TU.T.WAITING]
 
     # ---------- 固定表頭 ----------
@@ -67,8 +70,10 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
                        if v.field.code in ("budget", "budget_ex_tax")), None)
         h1.caption(f"{safe_text(case['case_no'])}｜階段 **{case['stage']}**｜負責 {safe_text(TU.owner_label(conn, cid))}"
                    + ("" if can_edit else "｜唯讀（非負責業務）"))
-        h1.caption(f"預算 {_fmt(budget) or '未取得'}｜下次聯絡 {case['next_followup_on'] or '未排定'}"
-                   f"｜待辦 {sum(len(g['items']) for g in groups)} 項｜必填：缺漏 {len(nb['缺漏'])}、待確認 {len(nb['待確認'])}、衝突 {len(nb['衝突'])}")
+        h1.caption(f"預算 {budget_text(budget, case)}｜下次聯絡 {case['next_followup_on'] or '未排定'}"
+                   f"｜待辦：我的 {cnt['我的']}、主管 {cnt['主管']}" + (f"、其他 {cnt['其他']}" if cnt["其他"] else "")
+                   + f"，全案 {cnt['全案']} 項｜必填：缺漏 {len(nb['缺漏'])}、待確認 {len(nb['待確認'])}、衝突 {len(nb['衝突'])}",
+                   help="「我的」與工作台一致，只算你負責的；全案另含主管核對等其他人的事項。")
         if primary:
             h2.markdown(f"**下一步**　:{TU.TONE[primary['分類']]}-badge[{TU.BUCKET_LABEL[primary['分類']]}] "
                         f"{primary['事件']}  \n{safe_text(primary['下一步'])}")
@@ -81,10 +86,13 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
             h2.markdown("**下一步**　未設定（可在「溝通」安排下次跟進）")
     TU.back_button("cp_back")
     TU.flash()
+    if can_edit and case["needs_review"]:
+        st.info("你是**暫定負責人**：可以照常聯絡客戶、記錄溝通、安排跟進、確認需求與建立報價草稿；"
+                "**送審、寄出報價、變更負責人與結案**須等主管核對後（或主管授權）才能進行。", icon=":material/badge:")
     if me["role"] in ("業務主管", "總經理") and not can_edit:
         st.caption(":material/lock: 業務資料（需求、聯絡、報價草稿）為唯讀；主管可在「總覽」指定負責人、調整分工、交辦或標記風險，"
                    "在「核准與寄送」審核報價。")
-    if st.session_state.get("case_focus") in ("分工", "交辦"):
+    if st.session_state.get("case_focus") in ("分工", "交辦", "進度"):
         st.session_state["case_tab"] = "總覽"
 
     if st.session_state.get("case_tab") not in TABS:
@@ -125,7 +133,10 @@ def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit, me)
     if tips:
         st.caption("可改善：" + "；".join(tips))
     if actor == case["owner"]:
+        _budget_status(conn, tid, case, actor)
         _help_box(conn, tid, case, today, actor)
+    elif me["role"] in ("業務主管", "總經理"):
+        _progress_box(conn, tid, case, today, me)
     _people(conn, cfg, tid, case, today, me)
     _assignments(conn, tid, case, today, me)
     if can_edit:
@@ -156,21 +167,37 @@ def _needs(conn, cfg, tid, case):
 
 
 def _comms(conn, cfg, tid, case, today, actor, can_edit, gemini_key, gemini_model):
+    pc = K.precall(conn, cfg, tid, case["id"])
+    with st.container(border=True):       # 聯絡前摘要（S3-09）
+        st.markdown("**聯絡前摘要**")
+        st.caption(f"上次聯絡：{safe_text(pc['上次聯絡'])}  \n上次約定：{safe_text(pc['上次約定'])}｜待補預算：{pc['待補預算']}"
+                   f"｜偏好管道／時段：{safe_text(pc['偏好'])}")
+        if pc["本次應詢問"]:
+            st.caption("本次應詢問：" + "、".join(safe_text(x) for x in pc["本次應詢問"]))
+        info = TU.contact_info(conn, cfg, tid, case["id"])
+        with st.expander("快速複製（只含案號、客戶與窗口，不含內部備註）"):     # S3-15
+            c1, c2, c3 = st.columns(3)
+            c1.code(case["case_no"], language=None)
+            c2.code(case["company_name"], language=None)
+            c3.code(" ".join(x for x in (info["窗口"], info["電話"], info["信箱"]) if x) or "（未登記窗口）", language=None)
+        if can_edit:
+            with st.expander("客戶聯絡偏好"):        # S3-13
+                p1, p2, p3 = st.columns([1, 2, 1], vertical_alignment="bottom")
+                ch = p1.selectbox("偏好管道", ["", *K.CHANNELS], index=([""] + list(K.CHANNELS)).index(case["pref_channel"] or ""),
+                                  key=f"pfc_{case['id']}")
+                tm = p2.text_input("偏好時段", value=case["pref_time"] or "", key=f"pft_{case['id']}",
+                                   placeholder="例如：平日下午 2–5 點，避開週一")
+                if p3.button("儲存偏好", key=f"pfs_{case['id']}"):
+                    conn.execute("UPDATE cases SET pref_channel=?, pref_time=? WHERE id=?", (ch or None, tm.strip() or None,
+                                                                                         case["id"]))
+                    conn.commit()
+                    st.rerun()
     st.markdown("**記錄這次聯絡**")
     TU.contact_form(conn, cfg, tid, case["id"], actor, today, "cf", can_edit, gemini_key, gemini_model)
-    logs = K.list_for(conn, tid, case["id"])
-    st.markdown(f"**聯絡紀錄**（{len(logs)}）")
-    if logs:
-        st.dataframe(pd.DataFrame(logs)[["contacted_at", "channel", "result", "intent", "summary", "next_on", "actor"]]
-                     .rename(columns={"contacted_at": "時間", "channel": "管道", "result": "結果", "intent": "意願",
-                                      "summary": "摘要", "next_on": "下次跟進", "actor": "記錄人"}),
-                     width="stretch", hide_index=True)
-    mails = [dict(r) for r in conn.execute(
-        "SELECT at AS 時間, send_type AS 類型, doc_version AS 版本, to_addr AS 收件人, status AS 狀態 FROM outbox"
-        " WHERE case_id=? ORDER BY id DESC", (case["id"],))]
-    if mails:
-        st.markdown(f"**寄信紀錄**（{len(mails)}）")
-        st.dataframe(pd.DataFrame(mails), width="stretch", hide_index=True)
+    tl = K.timeline(conn, case["id"])        # 溝通時間軸（S3-11）
+    st.markdown(f"**溝通時間軸**（{len(tl)}，電話、郵件、附件與交辦回報依時間排序）")
+    if tl:
+        st.dataframe(pd.DataFrame(tl), width="stretch", hide_index=True)
 
 
 def _quotes(conn, cfg, tid, case, today, actor, can_edit):
@@ -197,6 +224,15 @@ def _quotes(conn, cfg, tid, case, today, actor, can_edit):
         st.dataframe(pd.DataFrame([{"品項": i["label"], "說明": i.get("desc", ""), "金額": i["amount"]}
                                    for i in QT.items_of(pick)]), width="stretch", hide_index=True)
     if len(vers) >= 2:
+        with st.expander("多方案比較（各版本並列，不互相覆蓋）"):     # S3-14
+            rows = []
+            for q in vers:
+                its = QT.items_of(q)
+                rows.append({"版本": f"v{q['version']}", "狀態": q["status"], "品項數": len(its),
+                             "服務範圍": "、".join(i["label"] for i in its)[:80],
+                             "未稅": f"NT$ {q['price_ex_tax']:,}", "含稅": f"NT$ {q['total_incl_tax']:,}",
+                             "成本": f"NT$ {q['cost']:,}", "毛利率": f"{float(q['margin']):.1%}" if q["margin"] else ""})
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
         with st.expander("版本比較"):
             c1, c2 = st.columns(2)
             a = c1.selectbox("舊版", vers[1:], format_func=lambda q: f"v{q['version']}", key="qd_a")
@@ -310,6 +346,9 @@ def _people(conn, cfg, tid, case, today, me):
             own = c1.selectbox("正式負責人", names, index=names.index(case["owner"]) if case["owner"] in names else 0,
                                key=f"po_{case['id']}")
             note = c2.text_input("核對說明", key=f"pon_{case['id']}", placeholder="例如：確認為新案，窗口鄭博文")
+            sim = TM.simulate_move(conn, cfg, tid, case["id"], own, today)
+            if sim:
+                st.caption("負荷預覽（不改資料）：" + "；".join(f"{r['業務']} {r['異動前']} → {r['異動後']}" for r in sim))
             b1, b2 = st.columns(2)
             if b1.button("確認正式負責人", key=f"pob_{case['id']}", type="primary"):
                 try:
@@ -375,6 +414,74 @@ def _assignments(conn, tid, case, today, me):
     for h in helps[-3:]:
         if h["status"] == "已結案":
             st.caption(f":material/forum: 求助「{safe_text(h['title'])}」— {safe_text(h['owner'])} 回覆：{safe_text(h['report'] or '')}")
+
+
+BUDGET_STATUS = ("已提供", "客戶拒絕透露", "客戶尚未決定", "客戶要求先報價")
+
+
+def budget_text(budget, case) -> str:
+    """金額一律 NT$ 千分位並標稅別與來源（M3-05）；沒有預算時顯示預算狀態。"""
+    status = case["budget_status"] if "budget_status" in case.keys() else None
+    if budget in (None, ""):
+        return f"未取得（{status}）" if status and status != "已提供" else "未取得"
+    try:
+        n = int(float(str(budget).replace(",", "")))
+    except ValueError:
+        return _fmt(budget)
+    return f"NT$ {n:,}（客戶預算，未稅與否以需求單為準）"
+
+
+def _budget_status(conn, tid, case, actor):
+    """客戶沒給預算時標記原因，報價改依成本與服務量試算（S3-02）。"""
+    cur = case["budget_status"] or "已提供"
+    v = st.selectbox("預算狀態", BUDGET_STATUS, index=BUDGET_STATUS.index(cur) if cur in BUDGET_STATUS else 0,
+                     key=f"bs_{case['id']}", help="客戶拒絕透露、尚未決定或要求先報價時，仍可依成本與服務量建立報價")
+    if v != cur:
+        conn.execute("UPDATE cases SET budget_status=? WHERE id=?", (v, case["id"]))
+        from .cases import log_event
+        log_event(conn, tid, case["id"], "更新預算狀態", actor, status=v)
+        conn.commit()
+        st.rerun()
+    if v != "已提供":
+        st.caption("公司政策：未取得預算仍可報價，依成本試算與服務量建立；報價單備註會註明「客戶未提供預算」，"
+                   "成交機率的預算項目列為待補、不另外扣分。")
+
+
+def _progress_box(conn, tid, case, today, me):
+    """主管、總經理的案件進度：最後聯絡、下次跟進、最後回報與未結交辦；總經理預設唯讀，必要時授權介入（G3-02）。"""
+    from . import assignments as AS
+    last = conn.execute("SELECT contacted_at, actor, summary FROM contact_logs WHERE case_id=? ORDER BY contacted_at DESC"
+                        " LIMIT 1", (case["id"],)).fetchone()
+    open_a = [a for a in AS.listing(conn, tid, today) if a["case_id"] == case["id"]]
+    rep = conn.execute("SELECT a.title, a.report, a.owner, l.at FROM assignments a JOIN assignment_log l ON l.assignment_id=a.id"
+                       " WHERE a.case_id=? AND l.action='回報' ORDER BY l.at DESC LIMIT 1", (case["id"],)).fetchone()
+    focus = st.session_state.get("case_focus") == "進度"
+    if focus:
+        st.session_state.pop("case_focus", None)
+    with st.container(border=True):
+        st.markdown("**進度**" + ("　:gray[（從待辦「查看進度」開啟）]" if focus else ""))
+        st.caption(f"最後聯絡：{(last['contacted_at'][:16] + ' ' + last['actor'] + '｜' + safe_text(last['summary'] or '')[:40]) if last else '無紀錄'}")
+        st.caption(f"下次跟進：{case['next_followup_on'] or '未排定'}　{safe_text(case['next_followup_note'] or '')}")
+        st.caption(f"最後回報：{(rep['at'][:16] + ' ' + rep['owner'] + '｜' + safe_text(rep['report'] or '')[:40]) if rep else '尚無'}"
+                   f"　未結交辦 {len(open_a)} 筆")
+        if me["role"] == "總經理":
+            with st.expander("授權介入（會留下紀錄並通知主管）"):
+                st.caption("預設只查看；介入時請寫明責任、原因與影響。介入方式會建立交辦並記錄原主管、介入者與前後內容。")
+                mgr = case["supervisor"] or next((r["name"] for r in conn.execute(
+                    "SELECT name FROM staff WHERE tenant_id=? AND role='業務主管' AND active=1 ORDER BY id", (tid,))), "")
+                how = st.radio("介入方式", ("要求主管回報", "直接交辦負責業務"), horizontal=True, key=f"iv_how_{case['id']}")
+                reason = st.text_input("原因", key=f"iv_r_{case['id']}", placeholder="例如：大額案件逾期兩天未回報")
+                impact = st.text_input("影響", key=f"iv_i_{case['id']}", placeholder="例如：150 萬預算案件可能流失")
+                due = st.date_input("回報期限", value=today + timedelta(days=1), min_value=today, key=f"iv_d_{case['id']}")
+                if st.button("確認介入", key=f"iv_b_{case['id']}", type="primary"):
+                    from . import team as TM
+                    try:
+                        to = mgr if how == "要求主管回報" else case["owner"]
+                        TM.intervene(conn, tid, case["id"], me["name"], me["role"], how, to, reason, impact, due, today)
+                        st.session_state["_flash"] = f"已介入：{how}（{to}，期限 {due}），已留下介入紀錄"
+                        st.rerun()
+                    except CaseError as e:
+                        st.error(str(e))
 
 
 def _score_tips(conn, cfg, tid, case, sc) -> list[str]:
