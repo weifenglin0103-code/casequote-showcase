@@ -231,7 +231,7 @@ def metrics(conn, cfg, tenant_id: int, as_of) -> dict:
     risk = M.risk_amount([r for r in M.risk_signals(conn, cfg, tenant_id, as_of) if r["嚴重度"] >= 3 and r["case_id"] in ok])
     n = conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (tenant_id,)).fetchone()[0]
     return {"正式案件": n, "可估案件": fs["可估"], "預估成交": fs["顯示"],
-            "重大風險金額": risk["去重金額"], "高價值案件": M.followup_rate(conn, cfg, tenant_id, as_of)["高價值案件"]}
+            "重大風險金額": f"NT$ {risk['去重金額']:,}", "高價值案件": M.followup_rate(conn, cfg, tenant_id, as_of)["高價值案件"]}
 
 
 def impact(conn, cfg, case_ids: list[int], to: str, as_of) -> list[dict]:
