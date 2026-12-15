@@ -12,17 +12,32 @@ toolbarMode = "viewer"
 showErrorDetails = "none"
 
 [theme]
-font = "sans serif"
+# 視覺規格（2026.12.15 試用報告）：Noto Sans TC、霧灰白背景、白色卡片圓角 14px、深海藍側欄、湖水綠主要操作
+font = "'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif"
+baseRadius = "14px"
+baseFontSize = 15
 
 # 淺色與深色兩組主題；使用者在右上角 ⋮ → Settings → Theme 切換，預設跟隨系統
 [theme.light]
 primaryColor = "#08756D"
-backgroundColor = "#F4F7FB"
-secondaryBackgroundColor = "#EDF2F8"
+backgroundColor = "#F3F5F8"
+secondaryBackgroundColor = "#EAEEF3"
 textColor = "#18283B"
+
+[theme.light.sidebar]
+backgroundColor = "#0F2038"
+secondaryBackgroundColor = "#1A2E4A"
+textColor = "#E6EDF5"
+primaryColor = "#5ED3C4"
 
 [theme.dark]
 primaryColor = "#2BB3A5"
-backgroundColor = "#0F1722"
-secondaryBackgroundColor = "#172231"
-textColor = "#E6EDF5"
+backgroundColor = "#0B1220"
+secondaryBackgroundColor = "#162235"
+textColor = "#F1F5F9"
+
+[theme.dark.sidebar]
+backgroundColor = "#080F1C"
+secondaryBackgroundColor = "#162235"
+textColor = "#F1F5F9"
+primaryColor = "#5ED3C4"

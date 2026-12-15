@@ -116,6 +116,12 @@ def test_admin_overview_ui(tmp_path, monkeypatch):
         assert not at.exception, at.exception
         text = " ".join(str(m.value) for m in at.markdown) + " ".join(str(m.value) for m in at.caption)
         assert "需要處理" in text and "設定不完整" in text
-        assert not at.exception
+        nav = [b.key for b in at.button if (b.key or "").startswith("anav_")]
+        assert {"anav_總覽", "anav_公司管理", "anav_已開通", "anav_系統狀態", "anav_維運", "anav_操作稽核"} <= set(nav)
+        for k in nav:                       # 左側導覽每一頁都能開啟
+            next(b for b in at.button if b.key == k).click().run()
+            assert not at.exception, (k, at.exception)
+        assert at.session_state["admin_section"] == nav[-1].removeprefix("anav_")
+        assert any("平台管理中心" in str(t.value) for t in at.title)
     finally:
         st.cache_resource.clear()

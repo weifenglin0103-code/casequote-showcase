@@ -11,6 +11,7 @@ import streamlit as st
 from . import auth as A
 from . import invites as I
 from . import remember as R
+from .autoassign import safe_text
 from .cases import CaseError
 from .runtime import registration_open, save_staff
 
@@ -327,7 +328,7 @@ def render_admin(conn, admin_hash: Optional[str]) -> None:
         if st.session_state.get(_ADMIN_SESSION):
             with st.container(key="auth_console"):
                 title, actions = st.columns([4, 1], vertical_alignment="center")
-                title.title("員工帳號管理")
+                title.title(admin_title())
                 if actions.button("登出管理者", width="stretch"):
                     st.session_state.pop(_ADMIN_SESSION, None)
                     st.session_state.pop("admin_who", None)
@@ -355,9 +356,10 @@ def _account_list(conn) -> None:
     names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "維運",
              "操作稽核", "管理者"]
     shown = AO.allowed_tabs(me, names)
+    sel = _admin_nav(conn, shown)          # 左側導覽取代九個橫向分頁（A2 首頁提案）
     env_badge(conn)
     st.caption(f"權限：{AO.scope_of(me)}（{AO.SCOPES[AO.scope_of(me)]}）" + (f"｜公司 {scope_code}" if scope_code else ""))
-    tabs = dict(zip(shown, st.tabs(shown)))
+    tabs = {sel: st.container()}
     dummy = st.empty()
     overview_tab = tabs.get("總覽", dummy)
     invites = tabs.get("邀請碼", dummy)
@@ -382,36 +384,75 @@ def _account_list(conn) -> None:
             from .invite_ui import invite_panel
             invite_panel(conn, {"admin": True, "name": _admin_actor()["name"]}, key="admin_inv")
             _invite_tracking(conn, scope_code)
-    if names[2] not in tabs:
+    if names[2] not in tabs and names[3] not in tabs:
         return _rest_tabs(conn, tabs, names, companies, status, admins_tab)
-    with requests:
-        if pending:
-            st.info("開通前請向員工本人確認申請。開通後即取得名單上的職務權限。")
-        else:
-            st.info("目前沒有待開通的申請。")
-        for a in pending:
-            with st.container(border=True):
-                st.text(f"{a['name']}（{a['role']}）｜{a['tenant_name']}")
-                st.caption(f"帳號：{a['username']}　申請時間（UTC）：{a['requested_at']}")
-                approve, reject = st.columns(2)
-                key = f"{a['staff_id']}_{a['username']}"
-                if approve.button("開通", type="primary", key=f"ok_{key}"):
-                    _act(lambda: A.approve_account(conn, a["staff_id"], a["username"]), conn, a["staff_id"])
-                if reject.button("拒絕", key=f"no_{key}"):
-                    _act(lambda: A.remove_account(conn, a["staff_id"]), conn, a["staff_id"])
-    with accounts:
-        if not active:
-            st.info("目前沒有已開通的帳號。")
-        f1, f2, f3 = st.columns(3)        # 員工搜尋（A-17）
-        kw = f1.text_input("搜尋姓名或帳號", key="acc_kw")
-        comp = f2.selectbox("公司", ["全部"] + sorted({a["tenant_name"] for a in active}), key="acc_c")
-        role = f3.selectbox("職務", ["全部"] + sorted({a["role"] for a in active}), key="acc_r")
-        flt = [a for a in active if (not kw or kw in a["name"] or kw in (a["username"] or ""))
-               and comp in ("全部", a["tenant_name"]) and role in ("全部", a["role"])]
-        st.caption(f"符合 {len(flt)}／{len(active)} 個帳號")
-        for a in flt:
-            _account_card(conn, a)
+    if names[2] in tabs:
+        with requests:
+            if pending:
+                st.info("開通前請向員工本人確認申請。開通後即取得名單上的職務權限。")
+            else:
+                st.info("目前沒有待開通的申請。")
+            for a in pending:
+                with st.container(border=True):
+                    st.text(f"{a['name']}（{a['role']}）｜{a['tenant_name']}")
+                    st.caption(f"帳號：{a['username']}　申請時間（UTC）：{a['requested_at']}")
+                    approve, reject = st.columns(2)
+                    key = f"{a['staff_id']}_{a['username']}"
+                    if approve.button("開通", type="primary", key=f"ok_{key}"):
+                        _act(lambda: A.approve_account(conn, a["staff_id"], a["username"]), conn, a["staff_id"])
+                    if reject.button("拒絕", key=f"no_{key}"):
+                        _act(lambda: A.remove_account(conn, a["staff_id"]), conn, a["staff_id"])
+    if names[3] in tabs:
+        with accounts:
+            if not active:
+                st.info("目前沒有已開通的帳號。")
+            f1, f2, f3 = st.columns(3)        # 員工搜尋（A-17）
+            kw = f1.text_input("搜尋姓名或帳號", key="acc_kw")
+            comp = f2.selectbox("公司", ["全部"] + sorted({a["tenant_name"] for a in active}), key="acc_c")
+            role = f3.selectbox("職務", ["全部"] + sorted({a["role"] for a in active}), key="acc_r")
+            flt = [a for a in active if (not kw or kw in a["name"] or kw in (a["username"] or ""))
+                   and comp in ("全部", a["tenant_name"]) and role in ("全部", a["role"])]
+            st.caption(f"符合 {len(flt)}／{len(active)} 個帳號")
+            for a in flt:
+                _account_card(conn, a)
     _rest_tabs(conn, tabs, names, companies, status, admins_tab)
+
+
+ADMIN_GROUPS = (("平台總覽", ("總覽",)), ("組織管理", ("公司管理",)),
+                ("帳號與權限", ("邀請碼", "待開通", "已開通", "管理者")), ("服務監控", ("系統狀態",)),
+                ("資料與維運", ("維運",)), ("操作稽核", ("操作稽核",)))
+ADMIN_ICONS = {"總覽": "dashboard", "公司管理": "apartment", "邀請碼": "key", "待開通": "person_add", "已開通": "group",
+               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "操作稽核": "fact_check"}
+
+
+def admin_title() -> str:
+    """後台名稱（A2-10）：品牌名＋平台管理中心；品牌名由 Secrets 的 BRAND_NAME 設定（未設定用千早數位）。"""
+    from .runtime import secret
+    return f"{secret('BRAND_NAME') or '千早數位'}・平台管理中心"
+
+
+def _admin_nav(conn, shown: list[str]) -> str:
+    """左側導覽：依功能分組，數字徽章沿用分頁名稱上的件數；記住目前選取的頁面。"""
+    bases = {x: next((i for _, its in ADMIN_GROUPS for i in its if x.startswith(i)), x) for x in shown}
+    want = st.session_state.get("admin_section")          # 存分頁基本名稱，件數變動也不會跳頁
+    cur = next((x for x, b in bases.items() if b == want), shown[0])
+    st.session_state["admin_section"] = bases[cur]
+    with st.sidebar:
+        st.markdown(f"**{admin_title()}**")
+        for group, items in ADMIN_GROUPS:
+            mine = [x for x in shown if any(x.startswith(i) for i in items)]
+            if not mine:
+                continue
+            st.caption(group)
+            for x in mine:
+                base = next(i for i in items if x.startswith(i))
+                st.button(x, key=f"anav_{base}", icon=f":material/{ADMIN_ICONS[base]}:", width="stretch",
+                          type="primary" if x == cur else "tertiary",
+                          on_click=lambda v=base: st.session_state.update(admin_section=v))
+        from .runtime import environment
+        env = environment(conn)
+        st.caption(f"{env['環境']}環境｜{env['寄信影響']}")
+    return cur
 
 
 def _rest_tabs(conn, tabs, names, companies, status, admins_tab) -> None:
@@ -498,8 +539,11 @@ def _admin_overview(conn) -> None:
     todo = AO.todo_summary(ov)
     st.markdown("**需要處理**")
     if todo:
-        st.dataframe(pd.DataFrame([{"事項": t["事項"], "處理入口": f"{t['處理']}（{t['分頁']}分頁）"} for t in todo]),
-                     hide_index=True, width="stretch")
+        for i, t in enumerate(todo):     # 事項＋處理入口（A2 首頁提案）
+            c1, c2 = st.columns([4, 1], vertical_alignment="center")
+            c1.markdown(f"{safe_text(t['事項'])}")
+            c2.button(t["處理"], key=f"ov_todo_{i}", width="stretch",
+                      on_click=lambda p=t["分頁"]: st.session_state.update(admin_section=p))
     else:
         st.success("目前沒有待處理事項。")
     st.markdown("**公司總覽**（已開通／待開通與分頁同一條件；收信：正常／設定不完整／異常／未檢查／已關閉）")

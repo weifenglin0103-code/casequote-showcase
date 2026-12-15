@@ -7,7 +7,13 @@ import streamlit as st
 
 _STYLES = """
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
 :root {
+    /* 狀態色（文字＋圖示一起用，不只靠顏色） */
+    --cq-ok: #147348;
+    --cq-pending: #995109;
+    --cq-danger: #B42318;
+    --cq-action-blue: #2563EB;
     --workspace-ink: #18283b;
     --workspace-muted: #516477;
     --workspace-navy: #11263d;
@@ -16,16 +22,26 @@ _STYLES = """
     --workspace-surface: #fff;
     --workspace-bg: #f4f7fb;
     --workspace-glow: #e9f5f3;
-    --workspace-sidebar: #fbfdff;
-    --workspace-hover: #edf4f8;
-    --workspace-nav-bg: #deeeec;
-    --workspace-nav-border: #adcfca;
-    --workspace-nav-ink: #095e58;
-    --workspace-nav-hover: #cce5e1;
+    --workspace-sidebar: #0f2038;
+    --workspace-hover: rgba(255, 255, 255, .08);
+    --workspace-nav-bg: rgba(94, 211, 196, .16);
+    --workspace-nav-border: rgba(94, 211, 196, .45);
+    --workspace-nav-ink: #ffffff;
+    --workspace-nav-hover: rgba(94, 211, 196, .24);
+    --workspace-sidebar-ink: #c9d6e3;
 }
 
 [data-testid="stAppViewContainer"] {
-    background: radial-gradient(ellipse at 86% 0%, var(--workspace-glow) 0, transparent 36%), var(--workspace-bg);
+    background: var(--workspace-bg);      /* 減少裝飾性漸層 */
+}
+
+[data-testid="stMain"] {
+    animation: cq-fade 170ms ease-out;
+}
+
+@keyframes cq-fade {
+    from { opacity: .4; }
+    to { opacity: 1; }
 }
 
 [data-testid="stMainBlockContainer"] {
@@ -37,14 +53,25 @@ _STYLES = """
 
 [data-testid="stSidebar"] {
     background: var(--workspace-sidebar);
-    border-right: 1px solid var(--workspace-line);
+    border-right: 1px solid rgba(255, 255, 255, .06);
+}
+
+/* 側欄展開 240px（收合由 Streamlit 處理） */
+[data-testid="stSidebar"][aria-expanded="true"] {
+    min-width: 240px;
+    max-width: 240px;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="tertiary"],
+[data-testid="stSidebar"] [class*="st-key-anav_"] button[kind="tertiary"] {
+    color: var(--workspace-sidebar-ink);
 }
 
 [data-testid="stSidebarUserContent"] {
     padding: 1.1rem 1rem 1.5rem;
 }
 
-[data-testid="stSidebar"] [class*="st-key-nav_"] button {
+[data-testid="stSidebar"] :is([class*="st-key-nav_"], [class*="st-key-anav_"]) button {
     min-height: 2.25rem;
     justify-content: flex-start;
     text-align: left;
@@ -53,25 +80,26 @@ _STYLES = """
 
 /* 按鈕裡面還包一層置中的 div，要一起靠左，才會跟分類標題對齊 */
 [data-testid="stSidebar"] [class*="st-key-nav_"] button > div,
+[data-testid="stSidebar"] [class*="st-key-anav_"] button > div,
 [data-testid="stSidebar"] [class*="st-key-note_"] button > div,
 [data-testid="stSidebar"] [class*="st-key-hit_"] button > div {
     justify-content: flex-start;
     width: 100%;
 }
 
-[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="tertiary"]:hover {
+[data-testid="stSidebar"] :is([class*="st-key-nav_"], [class*="st-key-anav_"]) button[kind="tertiary"]:hover {
     background: var(--workspace-hover);
-    color: var(--workspace-ink);
+    color: #ffffff;
 }
 
-[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"] {
+[data-testid="stSidebar"] :is([class*="st-key-nav_"], [class*="st-key-anav_"]) button[kind="primary"] {
     background: var(--workspace-nav-bg);
     border-color: var(--workspace-nav-border);
     color: var(--workspace-nav-ink);
     font-weight: 700;
 }
 
-[data-testid="stSidebar"] [class*="st-key-nav_"] button[kind="primary"]:hover {
+[data-testid="stSidebar"] :is([class*="st-key-nav_"], [class*="st-key-anav_"]) button[kind="primary"]:hover {
     background: var(--workspace-nav-hover);
 }
 
@@ -85,7 +113,7 @@ _STYLES = """
 [data-testid="stExpander"] details {
     background: var(--workspace-surface);
     border-color: var(--workspace-line);
-    border-radius: .85rem;
+    border-radius: 14px;
 }
 
 [data-testid="stForm"],
@@ -96,9 +124,21 @@ _STYLES = """
 [data-testid="stMetric"] {
     background: var(--workspace-surface);
     border: 1px solid var(--workspace-line);
-    border-radius: .85rem;
-    padding: .95rem 1.1rem;
+    border-radius: 14px;
+    padding: 20px;
     min-height: 5.5rem;
+    transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+[data-testid="stMetric"]:hover {          /* 卡片輕微上浮 */
+    transform: translateY(-2px);
+    box-shadow: 0 6px 16px rgba(17, 38, 61, .08);
+}
+
+[data-testid="stMetricValue"] > div {      /* 長字（例如「未設定目標」）換行，不截斷 */
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
 }
 
 [data-testid="stMetricLabel"] {
@@ -108,7 +148,7 @@ _STYLES = """
 
 [data-testid="stMetricValue"] {
     color: var(--workspace-ink);
-    font-size: clamp(1.35rem, 2.7vw, 2rem);
+    font-size: clamp(1.4rem, 2.7vw, 32px);
     font-weight: 680;
     font-variant-numeric: tabular-nums;
 }
@@ -132,7 +172,7 @@ _STYLES = """
     position: relative;
     isolation: isolate;
     overflow: hidden;
-    background: linear-gradient(112deg, #11263d, #123950 72%, #144d53);
+    background: #0f2038;
     color: #fff;
     border: 1px solid #234357;
     border-radius: 1rem;
@@ -142,6 +182,7 @@ _STYLES = """
 }
 
 .workspace-page-heading::after {
+    display: none;            /* 減少裝飾性圖形 */
     content: "";
     position: absolute;
     z-index: -1;
@@ -182,9 +223,39 @@ _STYLES = """
     line-height: 1.6;
 }
 
+/* 後台：主要操作用藍色（#2563EB），與前台湖水綠區分 */
+.st-key-auth_console :is([data-testid="stButton"], [data-testid="stFormSubmitButton"]) button[kind="primary"] {
+    background: var(--cq-action-blue);
+    border-color: var(--cq-action-blue);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
 @media (max-width: 640px) {
     [data-testid="stMainBlockContainer"] {
         padding-inline: .9rem;
+        overflow-x: hidden;       /* 手機不出現整頁水平捲動 */
+    }
+
+    /* 觸控按鈕至少 44px 高 */
+    :is([data-testid="stButton"], [data-testid="stDownloadButton"], [data-testid="stFormSubmitButton"]) button {
+        min-height: 44px;
+    }
+
+    /* 指標卡兩欄 */
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) {
+        flex-wrap: wrap;
+        gap: .6rem;
+    }
+
+    [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]) > [data-testid="stColumn"] {
+        flex: 1 1 calc(50% - .6rem) !important;
+        min-width: calc(50% - .6rem) !important;
     }
 
     .workspace-page-heading::after {
@@ -210,14 +281,16 @@ _STYLES = """
 _DARK = """
 <style>
 html[data-cq-theme="dark"] {
-    --workspace-ink: #e6edf5;
-    --workspace-muted: #9fb1c3;
+    /* 深色規格：背景 #0B1220、側欄 #080F1C、卡片 #162235、文字 #F1F5F9、次文字 #94A3B8、邊框 #334155、按鈕 #3B82F6 */
+    --workspace-ink: #f1f5f9;
+    --workspace-muted: #94a3b8;
     --workspace-teal: #2bb3a5;
-    --workspace-line: #2a3a4d;
-    --workspace-surface: #16202d;
-    --workspace-bg: #0f1722;
+    --workspace-line: #334155;
+    --workspace-surface: #162235;
+    --workspace-bg: #0b1220;
     --workspace-glow: #13302e;
-    --workspace-sidebar: #121b27;
+    --workspace-sidebar: #080f1c;
+    --cq-action-blue: #3b82f6;
     --workspace-hover: #1d2a3a;
     --workspace-nav-bg: #12423e;
     --workspace-nav-border: #1f6b63;

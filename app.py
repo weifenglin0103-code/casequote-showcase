@@ -16,7 +16,7 @@ apply_styles()
 page = st.navigation(
     [
         st.Page("casemgr/workspace.py", title="員工工作區", default=True),
-        st.Page(admin_portal, title="千早數位管理後台", url_path="admin"),
+        st.Page(admin_portal, title=(secret("BRAND_NAME") or "千早數位") + "・平台管理中心", url_path="admin"),
     ],
     position="hidden",
 )
