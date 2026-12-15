@@ -585,17 +585,47 @@ def schedule_history(conn, settings_minutes=None) -> list[dict]:
     return out
 
 
+def ai_cost_per_call() -> float:
+    """每次 AI 呼叫的估算費用（新台幣），Secrets／環境變數 AI_COST_PER_CALL，預設 0.3 元。只是估算，以帳單為準。"""
+    import os
+    try:
+        return float(os.environ.get("AI_COST_PER_CALL", "0.3") or 0.3)
+    except ValueError:
+        return 0.3
+
+
+def set_ai_limit(conn, tenant_id: int, monthly: int, actor: str) -> None:
+    """每家公司每月 AI 次數上限（A2-19），0＝不限。"""
+    from . import app_settings as AS
+    if int(monthly) < 0:
+        raise CaseError("額度不可為負數")
+    AS.put(conn, "ai_monthly_limit", str(int(monthly)), actor, tenant_id)
+    syslog(conn, "設定 AI 額度", actor, tenant=tenant_id, monthly=int(monthly))
+    conn.commit()
+
+
 def ai_usage(conn, days: int = 30) -> list[dict]:
+    """分公司 AI 用量（A2-19）：近 N 天次數與功能、本月次數、估算費用、月額度與超額警示。"""
+    from . import app_settings as AS
     from .ai_quota import EVENT_KIND
-    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    month0 = now.strftime("%Y-%m-01 00:00:00")
+    cost = ai_cost_per_call()
     rows = []
     for t in conn.execute("SELECT id, name FROM tenants ORDER BY id"):
         feats: dict[str, int] = {}
         for r in conn.execute("SELECT detail FROM events WHERE tenant_id=? AND kind=? AND at>=?", (t["id"], EVENT_KIND, since)):
             f = json.loads(r["detail"] or "{}").get("feature", "其他")
             feats[f] = feats.get(f, 0) + 1
+        month = conn.execute("SELECT COUNT(*) FROM events WHERE tenant_id=? AND kind=? AND at>=?",
+                             (t["id"], EVENT_KIND, month0)).fetchone()[0]
+        lim = int(AS.get(conn, "ai_monthly_limit", t["id"]) or 0)
+        state = ("未設額度" if not lim else "已超額" if month > lim else "接近上限" if month >= lim * 0.8 else "正常")
         rows.append({"公司": t["name"], f"近 {days} 天次數": sum(feats.values()),
-                     "功能": "、".join(f"{k} {v}" for k, v in sorted(feats.items(), key=lambda kv: -kv[1])) or "未使用"})
+                     "功能": "、".join(f"{k} {v}" for k, v in sorted(feats.items(), key=lambda kv: -kv[1])) or "未使用",
+                     "本月次數": month, "本月估算費用（NT$）": round(month * cost, 1),
+                     "月額度": lim or "不限", "狀態": state, "tenant_id": t["id"]})
     return rows
 
 

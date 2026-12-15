@@ -321,6 +321,13 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
                 st.text(st.session_state["ov_ai"])
     st.subheader("團隊負荷")
     st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
+    if me["role"] == "總經理":          # 預測可靠度、商機流失、決策成效（G4-18～20）
+        from . import ai_insights as AIN
+        from . import ai_ui
+        ai_ui.panel(conn, tid, me["name"], "ai_gm", [
+            ("預測可靠度", lambda: AIN.forecast_facts(conn, cfg, tid, today)),
+            ("商機流失", lambda: AIN.lost_facts(conn, tid, today)),
+            ("決策成效", lambda: AIN.decision_facts(conn, tid, today))], title="AI 經營分析")
 
 
 # ---------- 風險與交辦 ----------
@@ -481,6 +488,10 @@ def risks_page(conn, cfg, tid, me, today):
 
 # ---------- 團隊 ----------
 def team_page(conn, cfg, tid, me, today):
+    from . import ai_insights as AIN
+    from . import ai_ui
+    ai_ui.panel(conn, tid, me["name"], "ai_team", [("團隊摘要", lambda: AIN.team_facts(conn, cfg, tid, today))],
+                title="AI 團隊摘要")
     TU.flash()
     months = st.segmented_control("比較期間", [3, 6, 12], default=3, format_func=lambda m: f"近 {m} 個月",
                                   key="team_months") or 3

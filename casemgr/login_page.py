@@ -620,7 +620,22 @@ def _ops_panel(conn) -> None:
     st.markdown("**排程執行歷程**")
     st.dataframe(pd.DataFrame(AO.schedule_history(conn)), hide_index=True, width="stretch")
     st.markdown("**AI 用量**（Gemini；模型由 Secrets 的 GEMINI_MODEL 設定，每人每小時上限見 AI_HOURLY_LIMIT）")
-    st.dataframe(pd.DataFrame(AO.ai_usage(conn)), hide_index=True, width="stretch")
+    _ai = AO.ai_usage(conn)                  # 分公司用量、估算費用、月額度與超額警示（A2-19）
+    st.dataframe(pd.DataFrame(_ai).drop(columns=["tenant_id"]), hide_index=True, width="stretch")
+    for r in _ai:
+        if r["狀態"] in ("已超額", "接近上限"):
+            st.warning(f"{r['公司']} AI 用量{r['狀態']}：本月 {r['本月次數']} 次／額度 {r['月額度']}")
+    st.caption(f"估算費用以每次 NT$ {AO.ai_cost_per_call():g} 計（AI_COST_PER_CALL），實際以 Google 帳單為準。")
+    a1, a2, a3 = st.columns([2, 1, 1], vertical_alignment="bottom")
+    _t = a1.selectbox("公司", _ai, format_func=lambda r: r["公司"], key="ai_lim_t")
+    _v = a2.number_input("每月 AI 次數上限（0＝不限）", 0, 100000,
+                         int(_t["月額度"]) if _t and _t["月額度"] != "不限" else 0, key="ai_lim_v")
+    if a3.button("設定額度", key="ai_lim_go") and _t:
+        try:
+            AO.set_ai_limit(conn, _t["tenant_id"], int(_v), _admin_actor()["name"])
+            st.rerun()
+        except CaseError as e:
+            st.error(str(e))
     st.markdown("**維護模式**")
     mt = AO.maintenance(conn)
     if mt:

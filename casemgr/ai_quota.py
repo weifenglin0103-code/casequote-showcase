@@ -30,5 +30,13 @@ def take(conn, tenant_id: int, actor: str, feature: str, now: Optional[datetime]
     n = limit()
     if n and used(conn, tenant_id, actor, now) >= n:
         raise CaseError(f"AI 每人每小時最多使用 {n} 次，請稍後再試")
+    from .app_settings import get as _get     # 公司月額度（A2-19）：管理後台設定，0＝不限
+    cap = int(_get(conn, "ai_monthly_limit", tenant_id) or 0)
+    if cap:
+        t = now or datetime.now(timezone.utc).replace(tzinfo=None)
+        n_month = conn.execute("SELECT COUNT(*) FROM events WHERE tenant_id=? AND kind=? AND at>=?",
+                               (tenant_id, EVENT_KIND, t.strftime("%Y-%m-01 00:00:00"))).fetchone()[0]
+        if n_month >= cap:
+            raise CaseError(f"本公司本月 AI 額度 {cap} 次已用完，請洽管理者調整")
     log_event(conn, tenant_id, None, EVENT_KIND, actor, feature=feature)
     conn.commit()

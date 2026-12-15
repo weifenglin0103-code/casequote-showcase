@@ -141,6 +141,19 @@ def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit, me)
     tips = _score_tips(conn, cfg, tid, case, sc)
     if tips:
         st.caption("可改善：" + "；".join(tips))
+    from . import ai_insights as AIN
+    from . import ai_ui
+    cid = case["id"]
+    if actor == case["owner"]:        # 業務：預算分析、方案推薦、成交建議（S4-18～20）
+        ai_ui.panel(conn, tid, actor, f"ai_s_{cid}", [
+            ("預算分析", lambda: AIN.budget_facts(conn, cfg, tid, cid)),
+            ("方案推薦", lambda: AIN.plan_facts(conn, cfg, tid, cid)),
+            ("成交建議", lambda: AIN.deal_facts(conn, cfg, tid, cid, today))])
+    elif me["role"] in ("業務主管", "總經理"):    # 主管：商機策略、毛利分析（M4-18、M4-19）
+        ai_ui.panel(conn, tid, actor, f"ai_m_{cid}", [
+            ("商機策略", lambda: {**AIN.deal_facts(conn, cfg, tid, cid, today),
+                              "預算對照": AIN.budget_facts(conn, cfg, tid, cid).get("預算對照")}),
+            ("毛利分析", lambda: AIN.margin_facts(conn, cfg, tid, cid))])
     if actor == case["owner"]:
         _budget_status(conn, tid, case, actor)
         _help_box(conn, tid, case, today, actor)

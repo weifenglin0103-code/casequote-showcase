@@ -169,7 +169,7 @@ def test_ui_pages_render(tmp_path, monkeypatch):
     try:
         for user, pages in (("sales.b", ["工作台", "案件頁", "需求確認與補件", "報價試算", "核准與寄送", "案件總覽"]),
                             ("mgr.b", ["工作台", "核准與寄送", "經營總覽", "案件總覽", "案件頁", "風險與交辦"]),
-                            ("gm.b", ["經營總覽", "核准與寄送", "風險與交辦"])):
+                            ("gm.b", ["經營總覽", "核准與寄送", "風險與交辦", "團隊"])):
             at = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "app.py"), default_timeout=90)
             at.run()
             entry = next((b for b in at.button if b.label == "員工登入"), None)
@@ -187,6 +187,12 @@ def test_ui_pages_render(tmp_path, monkeypatch):
                     continue
                 btn.click().run()
                 assert not at.exception, (user, p, at.exception)
+                if (user, p) in {("sales.b", "案件頁"), ("mgr.b", "案件頁"), ("gm.b", "經營總覽"), ("gm.b", "團隊")}:  # AI 分析：未設定金鑰時只顯示事實或缺項，不出錯
+                    _ai_btns = [b for b in at.button if (b.key or "").startswith("ai_")][:3]
+                    assert _ai_btns, (user, p)
+                    for b in _ai_btns:
+                        b.click().run()
+                        assert not at.exception, (user, p, b.key, at.exception)
                 if user == "gm.b" and p == "經營總覽":
                     assert any(b.label == "要求查核" for b in at.button)
                     next(b for b in at.button if b.label == "持續追蹤").click().run()
