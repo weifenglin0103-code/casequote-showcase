@@ -323,7 +323,7 @@ def service_states(conn, configured: Optional[dict] = None) -> dict:
     configured = configured or {}
     miss = {"Supabase": "Secrets 未設定 SUPABASE_URL／SUPABASE_SERVICE_ROLE_KEY",
             "帳號同步": "需要先設定 Supabase", "Gemini": "Secrets 未設定 GEMINI_API_KEY",
-            "備份還原演練": "需要先設定 Supabase 才能下載備份"}
+            "備份還原演練": "需要先設定 Supabase 才能下載備份", "資料隔離": ""}
     return {s: _state(last_check(conn, s), configured.get(s, True), miss[s]) for s in miss}
 
 
@@ -421,6 +421,8 @@ def launch_checklist(conn, ov: dict, mail_mode: str, env: str, primary_set: bool
                    ("通過" if any(s["上次執行（UTC）"] != "未執行" for s in sch) else "未檢查"), "",
                    "維運 → 排程執行歷程"))
     out.append(row("備份還原演練", res[sv["備份還原演練"]["狀態"]], sv["備份還原演練"]["最後檢查"], "維運 → 執行還原演練"))
+    out.append(row("資料隔離", res[sv["資料隔離"]["狀態"]], sv["資料隔離"]["最後檢查"],
+                   "維運 → 執行隔離檢查（每天第一次有人開啟工作區時也會自動執行）"))
     out.append(row("環境標示", "通過" if env == "正式" else "未檢查", "", f"目前為「{env}」環境"))
     return out
 
@@ -699,7 +701,7 @@ def apply_rules(conn, src_tid: int, dst_tids: list[int], actor: str) -> int:
 
 
 # ---------- 一鍵健檢（A3-03、A3-14） ----------
-HEALTH_ITEMS = ("Supabase", "帳號同步", "Gemini", "備份還原演練", "寄信模式")
+HEALTH_ITEMS = ("Supabase", "帳號同步", "Gemini", "備份還原演練", "寄信模式", "資料隔離")
 
 
 def _check_one(conn, item: str, secret, actor: str) -> tuple[bool, str]:
@@ -739,6 +741,11 @@ def _check_one(conn, item: str, secret, actor: str) -> tuple[bool, str]:
         mode = AS.mail_settings(conn).mode
         return mode == "live", {"dryrun": "只存預覽、不寄出（上線前需切到正式寄出並驗證）",
                                 "test": "只寄測試信箱（上線前需切到正式寄出）", "live": "正式寄出"}.get(mode, mode)
+    if item == "資料隔離":               # A5-10：記憶體副本上檢查，不動正式資料、不回傳企業內容
+        from .platform_policy import isolation_audit
+        rows = isolation_audit(conn)
+        bad = [r["檢查"] for r in rows if r["結果"] != "通過"]
+        return not bad, f"{len(rows)} 項全部通過" if not bad else "未通過：" + "、".join(bad)
     raise CaseError(f"沒有這個檢查項目：{item}")
 
 

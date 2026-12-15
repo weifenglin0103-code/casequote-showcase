@@ -476,8 +476,39 @@ def snapshot_forecast(conn, cfg, tid: int, as_of: date) -> int:
     return len(exp["明細"])
 
 
+def backtest(conn, tid: int, as_of: date) -> list[dict]:
+    """回溯估算：已結案（簽約或未成交）且曾有核准報價的案件，以「當時」的核准報價 × 當時階段的規則基準機率，
+    對照實際結果。這是用現行規則回推，不是當時實際做過的預測。"""
+    from . import datascope as DS
+    from .deal_score import BASE
+    out = []
+    for c in conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage IN (?,?)" + DS.real_sql(), (tid, STAGES[-1], LOST)):
+        q = conn.execute("SELECT * FROM quotes WHERE case_id=? AND status IN ('已核准','已寄出') ORDER BY version DESC LIMIT 1",
+                         (c["id"],)).fetchone()
+        if q is None:
+            continue
+        when = str(q["sent_on"] or q["quote_date"] or q["created_at"])[:10]
+        if when > as_of.isoformat():
+            continue
+        stage = "提案"
+        for e in conn.execute("SELECT detail, at FROM events WHERE case_id=? AND kind='階段異動' AND substr(at,1,10)<=?"
+                              " ORDER BY id", (c["id"], when)):
+            to = json.loads(e["detail"] or "{}").get("to_stage")
+            if to in BASE:
+                stage = to
+        p = BASE.get(stage, 35)
+        amt = int(q["total_incl_tax"])
+        out.append({"報價日": when, "案號": c["case_no"], "當時階段": stage, "規則機率": p, "回溯預估": round(amt * p / 100),
+                    "結果": "成交" if c["stage"] == STAGES[-1] else "未成交",
+                    "實際": amt if c["stage"] == STAGES[-1] else 0})
+    return out
+
+
 def bias_facts(conn, tid: int, as_of: date) -> dict:
-    """AI 預測偏差（G7-18）：同一批案件的歷史預測與最終結果對照；資料不足直接揭露。"""
+    """AI 預測偏差（G7-18）：
+    1. 每日預測快照：同一批案件的當時預測與最終結果（從開始保存快照後才有）；
+    2. 回溯估算：已結案案件以當時核准報價套現行規則回推，立即可對照，但標明不是當時實際的預測。
+    兩者都沒有樣本時揭露資料不足。"""
     rows = []
     for r in conn.execute("SELECT s.*, c.case_no, c.stage FROM forecast_snapshots s JOIN cases c ON c.id=s.case_id"
                           " WHERE s.tenant_id=? AND s.as_of<? ORDER BY s.as_of", (tid, as_of.isoformat())):
@@ -485,11 +516,19 @@ def bias_facts(conn, tid: int, as_of: date) -> dict:
         rows.append({"預測日": r["as_of"], "案號": r["case_no"], "預估": r["expected"], "機率": r["probability"],
                      "結果": result, "實際": r["amount"] if result == "成交" else 0})
     closed = [r for r in rows if r["結果"] != "進行中"]
-    gaps = [] if closed else ["已結案的歷史預測（快照中的案件尚未成交或未成交，無法對照偏差）"]
+    bt = backtest(conn, tid, as_of)
     pred, act = sum(r["預估"] for r in closed), sum(r["實際"] for r in closed)
-    return {"快照筆數": len(rows), "已結案對照": len(closed), "預估合計": pred, "實際合計": act,
-            "偏差": act - pred if closed else None, "明細": closed[:30],
-            "說明": "只比對同一批案件；進行中案件不列入", "缺項": gaps}
+    bp, ba = sum(r["回溯預估"] for r in bt), sum(r["實際"] for r in bt)
+    hit = [r for r in bt if (r["規則機率"] >= 50) == (r["結果"] == "成交")]
+    gaps = [] if (closed or bt) else ["已結案且有核准報價的案件（沒有可對照的樣本）"]
+    return {"快照": {"筆數": len(rows), "已結案對照": len(closed), "預估合計": pred, "實際合計": act,
+                   "偏差": act - pred if closed else None, "明細": closed[:30],
+                   "說明": "每日預測快照，只比對同一批案件；進行中案件不列入"},
+            "回溯估算": {"件數": len(bt), "回溯預估合計": bp, "實際合計": ba, "偏差": ba - bp if bt else None,
+                     "方向一致率": f"{round(len(hit) / len(bt) * 100)}%" if bt else None, "明細": bt[:30],
+                     "說明": "以當時核准報價 × 當時階段的規則基準機率回推；不是當時實際做過的預測，只供檢驗規則"},
+            "樣本提醒": "樣本少於 10 件時，偏差只能當參考" if 0 < len(closed) + len(bt) < 10 else "",
+            "缺項": gaps}
 
 
 def risk_facts(conn, cfg, tid: int, as_of: date, days: int = 30) -> dict:

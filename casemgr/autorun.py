@@ -4,6 +4,10 @@
   當天已執行過就不再執行；寄信模式依 MAIL_MODE，上班時間與每日上限照樣生效（延後的隔天會再寄）。
 - AUTO_FETCH_MINUTES=30：距離上次收信超過這麼多分鐘，就自動從公司信箱收新信（需設定 [mailboxes.<代碼>]）。
 兩個人同時打開也不會重複寄或重複匯入：寄信有去重鍵、收信有來源去重。
+
+另外一律開啟（不需設定）：
+- 資料隔離檢查（A5-10）：每天第一次有人打開工作區時，在記憶體副本上檢查企業資料邊界並記錄結果；
+  正式資料不變、不顯示給員工，未通過時在後台列為異常。
 """
 from __future__ import annotations
 
@@ -68,3 +72,29 @@ def run_fetch(conn, cfg, tenant_id: int, mailbox, minutes, today: date, now: Opt
         conn.commit()
         return "自動收信失敗：" + r["錯誤"]
     return f"已自動收信，新信 {r['收到']} 封。" if r["收到"] else None
+
+
+ISOLATION = "資料隔離"
+
+
+def isolation_due(conn, now: Optional[datetime] = None) -> bool:
+    now = now or datetime.now(timezone.utc)
+    r = conn.execute("SELECT at FROM service_checks WHERE service=? AND tenant_id=0 ORDER BY id DESC LIMIT 1",
+                     (ISOLATION,)).fetchone()
+    return r is None or r["at"][:10] < now.strftime("%Y-%m-%d")
+
+
+def run_isolation(conn, now: Optional[datetime] = None) -> Optional[bool]:
+    """每天自動做一次資料隔離檢查；回傳是否通過，當天已做過回傳 None。結果寫入服務檢查，未通過自動開異常。"""
+    from .admin_ops import record_check
+    from .platform_policy import isolation_audit
+    if not isolation_due(conn, now):
+        return None
+    try:
+        rows = isolation_audit(conn)
+        bad = [r["檢查"] for r in rows if r["結果"] != "通過"]
+        ok, detail = not bad, (f"自動檢查 {len(rows)} 項全部通過" if not bad else "自動檢查未通過：" + "、".join(bad))
+    except Exception as e:  # noqa: BLE001
+        ok, detail = False, f"自動檢查失敗：{type(e).__name__}"
+    record_check(conn, ISOLATION, ok, detail, "自動執行")
+    return ok

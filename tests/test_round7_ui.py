@@ -154,11 +154,14 @@ def test_forecast_snapshot_bias_risk_and_decision_effect(conn):
     assert W.snapshot_forecast(conn, CFG, tid, past) >= 1
     assert W.snapshot_forecast(conn, CFG, tid, past) == 0                                   # 同日只存一次
     b = W.bias_facts(conn, tid, TODAY)
-    assert b["快照筆數"] >= 1 and b["偏差"] is None and b["缺項"]                            # 尚未結案：揭露不足
+    assert b["快照"]["筆數"] >= 1 and b["快照"]["偏差"] is None and b["回溯估算"]["件數"] == 0 and b["缺項"]
     conn.execute("UPDATE cases SET stage='簽約' WHERE id=?", (cid,))
     conn.commit()
     b = W.bias_facts(conn, tid, TODAY)
-    assert b["已結案對照"] >= 1 and b["偏差"] is not None
+    assert b["快照"]["已結案對照"] >= 1 and b["快照"]["偏差"] is not None and not b["缺項"]
+    bt = b["回溯估算"]
+    assert bt["件數"] == 1 and bt["明細"][0]["當時階段"] == "提案" and bt["明細"][0]["規則機率"] == 35
+    assert bt["偏差"] == bt["實際合計"] - bt["回溯預估合計"] and "不是當時實際" in bt["說明"]
     r = W.risk_facts(conn, CFG, tid, TODAY)
     assert set(r["對照期間"]) == {"本期", "前期"}
     M.add_decision(conn, tid, "調整分派", "主管B", "降低逾期", "總經理B", "總經理")
@@ -233,3 +236,19 @@ def test_round7_ui_render(tmp_path, monkeypatch):
         assert any("基準日" in m.value for m in at.caption)
     finally:
         st.cache_resource.clear()
+
+
+def test_drag_value_applied_once_and_validated(conn, monkeypatch):
+    import streamlit as st
+    from casemgr import workhub_ui as WU
+    tid = nixi(conn)
+    st.session_state.clear()
+    lay = W.layout(conn, tid, "業務B", "k", ["甲", "乙", "丙"])
+    v = {"order": ["丙", "甲", "乙"], "hidden": ["乙"]}
+    assert WU.apply_drag(conn, tid, "業務B", "k", lay, v) is True
+    assert W.layout(conn, tid, "業務B", "k", ["甲", "乙", "丙"])["顯示"] == ["丙", "甲"]
+    W.reset_pref(conn, tid, "業務B", "k")
+    lay = W.layout(conn, tid, "業務B", "k", ["甲", "乙", "丙"])
+    assert WU.apply_drag(conn, tid, "業務B", "k", lay, v) is False                        # 舊的拖曳結果不會蓋掉還原
+    assert WU.apply_drag(conn, tid, "業務B", "k", lay, {"order": ["甲", "X"], "hidden": []}) is False   # 不合法的順序忽略
+    assert W.layout(conn, tid, "業務B", "k", ["甲", "乙", "丙"])["自訂"] is False

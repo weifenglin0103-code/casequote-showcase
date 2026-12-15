@@ -1,0 +1,91 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<style>
+  body { margin: 0; font-family: "Noto Sans TC", "Source Sans Pro", sans-serif; font-size: 14px; color: #1f2937; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 0 0 6px; border: 1px solid #d1d5db;
+       border-radius: 8px; background: #fff; touch-action: none; user-select: none; }
+  li.dragging { opacity: .45; }
+  li.over { border-color: #2563eb; box-shadow: 0 0 0 2px rgba(37,99,235,.25); }
+  li.off span.name { color: #9ca3af; text-decoration: line-through; }
+  .grip { cursor: grab; color: #6b7280; font-size: 18px; line-height: 1; padding: 0 4px; }
+  .name { flex: 1; }
+  input { width: 18px; height: 18px; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; } li { background: #1f2937; border-color: #374151; }
+  }
+</style></head><body>
+<ul id="list" aria-label="拖曳調整區塊順序"></ul>
+<script>
+// 個人版面的拖曳排序（S7-11、M7-17、G7-11）：拖曳「⋮⋮」調整順序，勾選框控制顯示；放開或勾選後回傳 {order, hidden}。
+// 區塊名稱一律用 textContent 寫入，不插入 HTML。
+(function () {
+  var list = document.getElementById("list");
+  var hidden = new Set();
+  function send(type, data) {
+    window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), "*");
+  }
+  function height() { send("streamlit:setFrameHeight", {height: list.scrollHeight + 4}); }
+  function commit() {
+    var order = Array.prototype.map.call(list.children, function (li) { return li.dataset.name; });
+    send("streamlit:setComponentValue", {value: {order: order, hidden: order.filter(function (n) { return hidden.has(n); })},
+                                         dataType: "json"});
+  }
+  function build(items) {
+    list.innerHTML = "";
+    items.forEach(function (name) {
+      var li = document.createElement("li");
+      li.dataset.name = name;
+      var grip = document.createElement("span"); grip.className = "grip"; grip.textContent = "⋮⋮";
+      grip.setAttribute("aria-hidden", "true");
+      var box = document.createElement("input"); box.type = "checkbox"; box.checked = !hidden.has(name);
+      box.setAttribute("aria-label", "顯示 " + name);
+      var label = document.createElement("span"); label.className = "name"; label.textContent = name;
+      box.addEventListener("change", function () {
+        if (box.checked) hidden.delete(name); else hidden.add(name);
+        li.classList.toggle("off", !box.checked); commit();
+      });
+      li.classList.toggle("off", hidden.has(name));
+      li.append(grip, box, label);
+      grip.addEventListener("pointerdown", function (e) { start(e, li); });
+      list.appendChild(li);
+    });
+    height();
+  }
+  // 以 pointer 事件實作，滑鼠與手機觸控都可拖曳
+  var dragEl = null;
+  function start(e, li) {
+    e.preventDefault(); dragEl = li; li.classList.add("dragging");
+    li.setPointerCapture && li.setPointerCapture(e.pointerId);
+    document.addEventListener("pointermove", move); document.addEventListener("pointerup", end, {once: true});
+  }
+  function move(e) {
+    if (!dragEl) return;
+    var target = document.elementFromPoint(e.clientX, e.clientY);
+    var li = target && target.closest ? target.closest("li") : null;
+    Array.prototype.forEach.call(list.children, function (x) { x.classList.toggle("over", x === li && x !== dragEl); });
+    if (!li || li === dragEl) return;
+    var r = li.getBoundingClientRect();
+    list.insertBefore(dragEl, e.clientY < r.top + r.height / 2 ? li : li.nextSibling);
+  }
+  function end() {
+    document.removeEventListener("pointermove", move);
+    if (!dragEl) return;
+    dragEl.classList.remove("dragging");
+    Array.prototype.forEach.call(list.children, function (x) { x.classList.remove("over"); });
+    dragEl = null; commit();
+  }
+  var built = "";
+  window.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "streamlit:render") return;
+    var a = e.data.args || {};
+    var sig = JSON.stringify([a.items, a.hidden]);
+    if (sig === built) return;          // 同一份設定不重畫，避免拖曳中被打斷
+    built = sig;
+    hidden = new Set(a.hidden || []);
+    build(a.items || []);
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+})();
+</script>
+</body></html>

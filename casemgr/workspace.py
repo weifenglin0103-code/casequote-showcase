@@ -405,6 +405,7 @@ if not st.session_state.get(_auto_key):
         _msg = AUTO.run_fetch(conn, CFG, TID, _box, _AS.auto_fetch_minutes(conn, TID, secret("AUTO_FETCH_MINUTES")), today)
         if _msg:
             st.toast(_msg, icon=":material/mail:")
+        AUTO.run_isolation(conn)        # 每天一次的資料隔離檢查（結果只在後台顯示）
     except Exception as e:  # noqa: BLE001  自動執行失敗不影響使用
         print(f"自動執行失敗：{type(e).__name__}: {e}")
 

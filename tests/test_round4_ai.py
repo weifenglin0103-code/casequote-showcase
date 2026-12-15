@@ -55,7 +55,7 @@ def test_manager_and_gm_facts(conn):
     t = AI.team_facts(conn, CFG, tid, TODAY)
     assert t["工作量"] and any(r["案號"] for r in t["久未跟進（≥14 天）"])
     fc = AI.forecast_facts(conn, CFG, tid, TODAY)
-    assert "無法比對" in fc["歷史預測對照"] and fc["情境"]
+    assert "回溯估算" in fc["歷史預測對照"] and fc["情境"]
     assert AI.lost_facts(conn, tid, TODAY)["缺項"]
     C.advance_stage(conn, CFG, tid, cid, "未成交", "業務B", "預算不足")
     lf = AI.lost_facts(conn, tid, TODAY + timedelta(days=1))

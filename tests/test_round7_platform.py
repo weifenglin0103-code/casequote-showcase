@@ -192,3 +192,22 @@ def test_perf_and_overview_seats(conn):
     assert s["次數"] == 4 and s["中位數（毫秒）"] == 300 and s["最新版本"] == "abc123"
     row = AO.overview(conn)["公司"][0]
     assert "席次" in row and "服務" in row and "案件" not in row
+
+
+# ---------- 自動隔離檢查（A5-10 上線後每天執行） ----------
+
+def test_isolation_runs_daily_and_reports_in_checklist(conn):
+    from casemgr import autorun as AUTO
+    now = datetime(2026, 12, 15, 8, tzinfo=timezone.utc)
+    assert AUTO.run_isolation(conn, now) is True
+    assert AUTO.run_isolation(conn, now) is None                                          # 同一天只跑一次
+    assert AO.last_check(conn, "資料隔離")["狀態"] == "正常"
+    row = next(r for r in AO.launch_checklist(conn, AO.overview(conn), "dryrun", "測試") if r["項目"] == "資料隔離")
+    assert row["結果"] == "通過"
+    a, b = tid(conn, "lingyue"), tid(conn, "nixi")
+    ca = new_case(conn, a, "錯置客戶")
+    conn.execute("INSERT INTO events (tenant_id, case_id, kind, actor) VALUES (?,?,?,?)", (b, ca, "錯置", "x"))
+    conn.commit()
+    assert AUTO.run_isolation(conn, now + timedelta(days=1)) is False
+    assert AO.incidents(conn, True)                                                       # 未通過自動開異常
+    assert "資料隔離" in AO.HEALTH_ITEMS

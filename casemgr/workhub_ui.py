@@ -18,26 +18,64 @@ def money(v) -> str:
 
 
 # ---------- 個人版面（S7-11、M7-17、G7-11） ----------
+_SORTABLE = None
+
+
+def _sortable():
+    """拖曳排序元件（casemgr/sortable/index.html，純 HTML／JS，不需額外套件）。"""
+    global _SORTABLE
+    if _SORTABLE is None:
+        import os
+
+        import streamlit.components.v1 as components
+        _SORTABLE = components.declare_component("cq_sortable", path=os.path.join(os.path.dirname(__file__), "sortable"))
+    return _SORTABLE
+
+
+def apply_drag(conn, tid: int, user: str, key: str, lay: dict, value) -> bool:
+    """拖曳元件回傳的新順序與隱藏；只處理新的回傳值，避免重新整理時覆蓋按鈕或還原的結果。回傳是否有變更。"""
+    if not isinstance(value, dict) or value == st.session_state.get(f"{key}_last"):
+        return False
+    st.session_state[f"{key}_last"] = value
+    order = [x for x in value.get("order", []) if x in lay["順序"]]
+    if sorted(order) != sorted(lay["順序"]):
+        return False
+    hidden = [x for x in value.get("hidden", []) if x in order]
+    if order == lay["順序"] and sorted(hidden) == sorted(lay["隱藏"]):
+        return False
+    W.set_pref(conn, tid, user, key, {"order": order, "hidden": hidden})
+    return True
+
+
 def layout_editor(conn, tid: int, user: str, key: str, sections: list[str], label: str = "版面設定") -> list[str]:
-    """顯示、隱藏與調整區塊順序；每位登入者各自保存，可還原預設。Streamlit 不支援拖曳，以上移／下移調整。"""
+    """顯示、隱藏與調整區塊順序；每位登入者各自保存，可還原預設。拖曳「⋮⋮」調整順序，也可用上移／下移按鈕。"""
     lay = W.layout(conn, tid, user, key, sections)
+    ver = st.session_state.get(f"{key}_ver", 0)
     with st.popover(label, icon=":material/dashboard_customize:"):
-        st.caption("只影響你自己的畫面，其他人不受影響。")
-        for i, s in enumerate(lay["順序"]):
-            a, b, c = st.columns([5, 1, 1], vertical_alignment="center")
-            show = a.checkbox(s, value=s not in lay["隱藏"], key=f"{key}_v_{s}")
-            if show == (s in lay["隱藏"]):
-                hidden = [x for x in lay["隱藏"] if x != s] + ([] if show else [s])
-                W.set_pref(conn, tid, user, key, {"order": lay["順序"], "hidden": hidden})
-                st.rerun()
-            if b.button("↑", key=f"{key}_u_{s}", disabled=i == 0):
-                W.set_pref(conn, tid, user, key, {"order": W.move(lay["順序"], s, -1), "hidden": lay["隱藏"]})
-                st.rerun()
-            if c.button("↓", key=f"{key}_d_{s}", disabled=i == len(lay["順序"]) - 1):
-                W.set_pref(conn, tid, user, key, {"order": W.move(lay["順序"], s, 1), "hidden": lay["隱藏"]})
-                st.rerun()
+        st.caption("拖曳「⋮⋮」調整順序，勾選決定是否顯示。只影響你自己的畫面，其他人不受影響。")
+        val = _sortable()(items=lay["順序"], hidden=lay["隱藏"], key=f"{key}_drag_{ver}", default=None)
+        if apply_drag(conn, tid, user, key, lay, val):
+            st.rerun()
+        with st.expander("用按鈕調整（鍵盤操作）"):
+            for i, s_ in enumerate(lay["順序"]):
+                a_, b_, c_ = st.columns([5, 1, 1], vertical_alignment="center")
+                show = a_.checkbox(s_, value=s_ not in lay["隱藏"], key=f"{key}_v_{s_}_{ver}")
+                if show == (s_ in lay["隱藏"]):
+                    hidden = [x for x in lay["隱藏"] if x != s_] + ([] if show else [s_])
+                    W.set_pref(conn, tid, user, key, {"order": lay["順序"], "hidden": hidden})
+                    st.session_state[f"{key}_ver"] = ver + 1
+                    st.rerun()
+                if b_.button("↑", key=f"{key}_u_{s_}", disabled=i == 0):
+                    W.set_pref(conn, tid, user, key, {"order": W.move(lay["順序"], s_, -1), "hidden": lay["隱藏"]})
+                    st.session_state[f"{key}_ver"] = ver + 1
+                    st.rerun()
+                if c_.button("↓", key=f"{key}_d_{s_}", disabled=i == len(lay["順序"]) - 1):
+                    W.set_pref(conn, tid, user, key, {"order": W.move(lay["順序"], s_, 1), "hidden": lay["隱藏"]})
+                    st.session_state[f"{key}_ver"] = ver + 1
+                    st.rerun()
         if st.button("還原預設版面", key=f"{key}_reset", disabled=not lay["自訂"]):
             W.reset_pref(conn, tid, user, key)
+            st.session_state[f"{key}_ver"] = ver + 1       # 換新元件，舊的拖曳結果不會再寫回
             st.rerun()
     return lay["顯示"]
 
