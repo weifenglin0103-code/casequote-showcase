@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **14:27** — **前台第五輪與後台第三輪試用改善：測試資料中心（正式／展示／測試分類、疑似測試待確認、批次預覽、稽核與整批復原）；例外報價核准須寫意見；預估逐案缺漏與指標公式；交辦文字具體化；風險金額依性質拆分與尚未評估；交辦空白狀態；需求頁提示依階段；報價草稿與最新版本標示；決策排序記住偏好；團隊頁分列人力與案件風險；後台一鍵健檢（耗時、單項重試、歷史、PDF）、帳號生命週期、台北時區、統計卡片可點入、版本紀錄白話化、信箱設定步驟** — Claude (`14fb065`)
+  - 異動檔案：`casemgr/admin_ops.py`, `casemgr/assignments.py`, `casemgr/case_page.py`, `casemgr/datascope.py`, `casemgr/datascope_ui.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/quotes.py`, `casemgr/todo_ui.py`, `casemgr/workspace.py`, `tests/test_approval_turns.py`, `tests/test_round4.py`, `tests/test_round5.py`, `tests/test_step2.py`
 - **12:03** — **第五批（二）AI 分析：業務預算分析、方案推薦、成交建議；主管商機策略、毛利分析、團隊摘要；總經理預測可靠度、商機流失、決策成效。先由程式整理事實與缺項（資料不足不呼叫 AI、不扣額度），AI 只依事實寫建議草稿；後台 AI 用量加本月次數、估算費用、每月額度與超額警示，額度用完即停止** — Claude (`98095c8`)
   - 異動檔案：`casemgr/admin_ops.py`, `casemgr/ai_insights.py`, `casemgr/ai_quota.py`, `casemgr/ai_ui.py`, `casemgr/case_page.py`, `casemgr/login_page.py`, `casemgr/manager_pages.py`, `tests/test_round4.py`, `tests/test_round4_ai.py`
 - **11:59** — **第五批（一）介面改版：後台改名「平台管理中心」（品牌名可由 Secrets BRAND_NAME 設定）並以左側分組導覽取代九個橫向分頁、需要處理事項附處理按鈕；視覺規格：深海藍側欄、霧灰白背景、白卡片圓角 14px、Noto Sans TC、指標 32px、狀態色變數、後台主要操作藍色、深色模式色票；減少裝飾漸層、卡片輕微上浮與淡入、支援減少動態效果；手機版按鈕 44px、指標兩欄、不出現水平捲動** — Claude (`dd3c320`)
