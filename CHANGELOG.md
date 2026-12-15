@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **09:08** — **人工核對改由業務主管處理：待辦列在主管名下，直接到案件頁指定正式負責人** — Claude (`3628309`)
+  - 異動檔案：`casemgr/report.py`, `casemgr/todos.py`
 - **09:07** — **總經理與業務主管試用回饋：分頁各自登入、分級授權與附條件核准、案件分工與交辦、經營總覽、團隊、財務收款、會議週報、管理中心** — Claude (`020398d`)
   - 異動檔案：`casemgr/approval_policy.py`, `casemgr/assignments.py`, `casemgr/case_page.py`, `casemgr/cookie_reader/index.html`, `casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/quotes.py`, `casemgr/remember.py`, `casemgr/report.py`, `casemgr/team.py`, `casemgr/todos.py`, `casemgr/weekly.py`, `casemgr/workspace.py`, `tests/test_gm_manager.py`
 ## 2026-12-14
