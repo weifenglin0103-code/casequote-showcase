@@ -8,7 +8,37 @@ from . import datascope as DS
 from .cases import CaseError
 
 
-def panel(conn, actor: str, tenant_id=None, key: str = "ds", flash: str = "_flash") -> None:
+def reason_input(key: str) -> str:
+    """常用原因＋自訂；全空白時回傳空字串，按鈕會停用（A4-02）。"""
+    pick = st.selectbox("原因（必填）", ["請選擇…", *DS.REASONS, "其他（自行填寫）"], key=f"{key}_rs")
+    if pick == "其他（自行填寫）":
+        return (st.text_input("自訂原因", key=f"{key}_rc") or "").strip()
+    return "" if pick == "請選擇…" else pick
+
+
+def requests_box(conn, tenant_id: int, me: dict, key: str, flash: str = "_flash") -> None:
+    """主管確認或駁回業務的分類申請（M6-02）。"""
+    pend = DS.requests(conn, tenant_id, "待確認")
+    st.markdown(f"**待確認的分類申請**（{len(pend)}）")
+    if not pend:
+        st.caption("沒有待確認的申請。")
+    for r in pend:
+        with st.container(border=True):
+            st.markdown(f"{r['case_no']} {r['company_name']}：{r['from_class']} → **{r['to_class']}**　"
+                        f":gray[{r['requested_by']} 申請，{r['created_at'][:16]} UTC]  \n原因：{r['reason']}")
+            note = st.text_input("回覆（駁回必填）", key=f"{key}_n_{r['id']}")
+            a, b = st.columns(2)
+            for col, ok, label in ((a, True, "核准並分類"), (b, False, "駁回")):
+                if col.button(label, key=f"{key}_{'y' if ok else 'n'}_{r['id']}", type="primary" if ok else "secondary"):
+                    try:
+                        DS.decide(conn, tenant_id, r["id"], ok, me["name"], me["role"], note)
+                        st.session_state[flash] = f"已{'核准' if ok else '駁回'} {r['requested_by']} 的申請"
+                        st.rerun()
+                    except CaseError as e:
+                        st.error(str(e))
+
+
+def panel(conn, actor: str, tenant_id=None, key: str = "ds", flash: str = "_flash", cfg=None, today=None) -> None:
     rows = DS.listing(conn, tenant_id)
     sus = [r for r in rows if r["狀態"].startswith("疑似")]
     non = [r for r in rows if r["目前分類"] != "正式"]
@@ -27,12 +57,18 @@ def panel(conn, actor: str, tenant_id=None, key: str = "ds", flash: str = "_flas
                               key=f"{key}_p")
         a, b = st.columns([1, 2])
         to = a.radio("改為", DS.CLASSES, index=2, horizontal=True, key=f"{key}_to")
-        why = b.text_input("原因（必填）", key=f"{key}_why", placeholder="例如：驗收報價核准流程用的測試案")
+        with b:
+            why = reason_input(key)
         if pick:
             pv = DS.preview(conn, [r["id"] for r in pick], to)
             st.info(f"預覽：{pv['件數']} 件改為「{to}」；移出正式統計 {pv['移出正式統計']} 件、移入 {pv['移入正式統計']} 件，"
                     f"影響報價金額 NT$ {pv['影響報價金額']:,}。業績、預估成交、週報與風險會依新分類重算。")
-        if st.button("確認分類", key=f"{key}_go", type="primary", disabled=not pick):
+            if cfg is not None and today is not None:       # 分類前後完整比較（M6-01、A4-01）
+                imp = DS.impact(conn, cfg, [r["id"] for r in pick], to, today)
+                st.dataframe(pd.DataFrame(imp), hide_index=True, width="stretch")
+        if not why:
+            st.caption("請先選擇或填寫原因，才能送出。")
+        if st.button("確認分類", key=f"{key}_go", type="primary", disabled=not pick or not why):
             try:
                 b_ = DS.classify(conn, [r["id"] for r in pick], to, actor, why, tenant_id=tenant_id)
                 st.session_state[flash] = f"已分類 {len(pick)} 件（批次 {b_}，可在下方復原）"
@@ -43,7 +79,7 @@ def panel(conn, actor: str, tenant_id=None, key: str = "ds", flash: str = "_flas
     if hist:
         st.markdown("**分類紀錄**（可整批復原）")
         st.dataframe(pd.DataFrame(hist), hide_index=True, width="stretch")
-        live = [h for h in hist if h["狀態"] == "有效"]
+        live = [h for h in hist if h["狀態"] == "可復原"]
         if live:
             x, y = st.columns([3, 1], vertical_alignment="bottom")
             bt = x.selectbox("復原批次", live, format_func=lambda h: f"{h['批次']} {h['時間']} {h['改為']} {h['件數']} 件",

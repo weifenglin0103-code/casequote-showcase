@@ -71,7 +71,7 @@ def test_suspect_case_listed_classified_and_undone(conn):
     ids = {r["case_id"] for r in M.expected_won(conn, CFG, tid, TODAY)["明細"]}
     assert sus not in ids
     assert DS.scope_note(conn, tid).startswith("已排除測試／示範案件 1 件、報價 NT$")
-    assert DS.batches(conn, tid)[0]["狀態"] == "有效"
+    assert DS.batches(conn, tid)[0]["狀態"] == "可復原"
     assert DS.undo(conn, b, "管理者") == 1
     row = conn.execute("SELECT * FROM cases WHERE id=?", (sus,)).fetchone()
     assert DS.class_of(row) == "正式" and DS.batches(conn, tid)[0]["狀態"] == "已復原"
@@ -207,3 +207,65 @@ def test_finance_deposit_overdue_refund_cancel(conn):
     M.adjust_billing(conn, tid, bal, "取消", 0, "主管B", "客戶解約")
     lg = M.contract_ledger(conn, tid, cid, TODAY)
     assert lg["排程合計"] == 30000 and lg["排程未收"] == 0
+
+
+# ---------- 第六輪 ----------
+
+def test_round6_impact_request_flow_and_quality(conn):
+    tid, real = proposal(conn, "正式客戶六")
+    _, sus = proposal(conn, "（測試）第六輪")
+    approve_quote(conn, tid, quote(conn, tid, sus), "主管B", note="例外核准：測試")
+    imp = DS.impact(conn, CFG, [sus], "測試", TODAY)
+    rows = {(r["範圍"], r["指標"]): r for r in imp}
+    tname = conn.execute("SELECT name FROM tenants WHERE id=?", (tid,)).fetchone()["name"]
+    assert rows[(tname, "正式案件")]["分類前"] - rows[(tname, "正式案件")]["分類後"] == 1
+    assert rows[(tname, "可估案件")]["分類前"] == 1 and rows[(tname, "可估案件")]["分類後"] == 0
+    assert rows[(tname, "預估成交")]["分類後"] == "無法估算"
+    assert rows[("平台合計", "正式案件")]["分類前"] - rows[("平台合計", "正式案件")]["分類後"] == 1
+    assert DS.class_of(conn.execute("SELECT * FROM cases WHERE id=?", (sus,)).fetchone()) == "正式"   # 只試算不寫入
+    rid = DS.request(conn, tid, sus, "測試", "業務B", "驗收用")
+    with pytest.raises(C.CaseError):
+        DS.request(conn, tid, sus, "測試", "業務B", "重複")
+    with pytest.raises(C.CaseError):
+        DS.decide(conn, tid, rid, True, "業務B", "業務")
+    with pytest.raises(C.CaseError):
+        DS.decide(conn, tid, rid, False, "主管B", "業務主管", "")          # 駁回要寫原因
+    DS.decide(conn, tid, rid, True, "主管B", "業務主管")
+    assert DS.requests(conn, tid, case_id=sus)[0]["status"] == "已核准"
+    assert DS.class_of(conn.execute("SELECT * FROM cases WHERE id=?", (sus,)).fetchone()) == "測試"
+    b = DS.batches(conn, tid)[0]
+    assert b["報價金額"] > 0 and b["原分類"] == "正式" and b["狀態"] == "可復原"
+    names = {r["項目"]: r for r in AO.data_quality_checks(conn)}
+    assert names["進行中案件缺預計成交日"]["結果"].endswith("待處理")
+    assert names["例外報價缺核准意見"]["結果"] == "通過"
+
+
+def test_round6_test_mode_send_keeps_formal_todo(conn):
+    from casemgr.report import todo_items
+    tid, cid = proposal(conn, "測試寄送客戶")
+    qid = quote(conn, tid, cid)
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試")
+    conn.execute("UPDATE quotes SET status='已寄出', sent_mode='test' WHERE id=?", (qid,))
+    conn.commit()
+    items = [t for t in todo_items(conn, CFG, tid, TODAY) if t["case_id"] == cid and t["事件"] == "正式寄送"]
+    assert items and "測試信箱" in items[0]["原因"]
+
+
+def test_round6_quick_due_by_owner_and_age():
+    from casemgr import todos as T
+    assert "等客戶回覆" in T.NO_DUE_REASONS
+    now = datetime(2026, 12, 15, 8, 0, tzinfo=timezone.utc)
+    assert AO.age_text("2026-12-15 06:00:00 UTC", now) == "2 小時前"
+    assert "建議重查" in AO.age_text("2026-12-13 06:00:00 UTC", now)
+    assert AO.localize_rows([{"最後檢查": "2026-12-15 06:00:00 UTC"}])[0]["最後檢查"] == "2026-12-15 14:00（台北）"
+
+
+def test_round6_owner_can_set_due(conn):
+    from casemgr import todos as T
+    from casemgr.report import todo_items
+    tid, cid = proposal(conn, "期限客戶")
+    item = next((t for t in todo_items(conn, CFG, tid, TODAY) if t["case_id"] == cid), None)
+    if item:
+        T.set_due(conn, tid, [(cid, item["事件"])], "業務B", "業務", TODAY + timedelta(days=1))
+        with pytest.raises(C.CaseError):
+            T.set_due(conn, tid, [(cid, item["事件"])], "業務C", "業務", TODAY)

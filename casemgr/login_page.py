@@ -383,7 +383,10 @@ def _account_list(conn) -> None:
         with tabs["測試資料"]:
             from .datascope_ui import panel
             st.caption("正式／展示／測試分類。名稱像測試的案件先列為「疑似」，確認後才排除；每批可預覽、稽核與復原。")
-            panel(conn, _admin_actor()["name"], key="ad_ds", flash=_FLASH)
+            from . import workdate as WD
+            from .config import load_config
+            _cfg = load_config(_config_dir())
+            panel(conn, _admin_actor()["name"], key="ad_ds", flash=_FLASH, cfg=_cfg, today=WD.work_today(conn, _cfg))
     if "邀請碼" in tabs:
         with invites:
             from .invite_ui import invite_panel
@@ -572,7 +575,8 @@ def _admin_overview(conn) -> None:
         st.markdown("跨公司使用同一信箱")
         st.dataframe(pd.DataFrame(ac["跨公司信箱"]), hide_index=True, width="stretch")
     st.markdown("**服務狀態**（依最近一次實際檢查與設定，不從按鈕存在推論）")
-    st.dataframe(pd.DataFrame([{"服務": k, **v} for k, v in ov["服務"].items()]), hide_index=True, width="stretch")
+    _sv = [{"服務": k, **v, "距今": AO.age_text(v.get("最後檢查"))} for k, v in ov["服務"].items()]
+    st.dataframe(pd.DataFrame(AO.localize_rows(_sv)), hide_index=True, width="stretch")
     env = environment(conn)
     with st.expander("上線健檢（未執行的項目標為「未檢查」，不算通過）", expanded=True):
         me = _admin_actor()
@@ -605,6 +609,8 @@ def _admin_overview(conn) -> None:
         if hist:
             st.markdown("**歷次健檢**")
             st.dataframe(pd.DataFrame(hist), hide_index=True, width="stretch")
+    with st.expander("資料品質健檢（測試分類、負責人、成交日、例外核准意見、離職帳號、跨公司隔離）"):   # A4-09
+        st.table(pd.DataFrame(AO.data_quality_checks(conn)).set_index("項目"))
     with st.expander("帳號生命週期（未邀請、邀請未使用、已過期、待開通、已啟用、停權、離職）"):   # A3-05
         lc = AO.lifecycle_summary(conn)
         cnt: dict = {}
@@ -666,7 +672,7 @@ def _ops_panel(conn) -> None:
     else:
         st.caption("目前沒有異常紀錄。")
     st.markdown("**排程執行歷程**")
-    st.dataframe(pd.DataFrame(AO.schedule_history(conn)), hide_index=True, width="stretch")
+    st.dataframe(pd.DataFrame(AO.localize_rows(AO.schedule_history(conn))), hide_index=True, width="stretch")
     st.markdown("**AI 用量**（Gemini；模型由 Secrets 的 GEMINI_MODEL 設定，每人每小時上限見 AI_HOURLY_LIMIT）")
     _ai = AO.ai_usage(conn)                  # 分公司用量、估算費用、月額度與超額警示（A2-19）
     st.dataframe(pd.DataFrame(_ai).drop(columns=["tenant_id"]), hide_index=True, width="stretch")
@@ -731,7 +737,7 @@ def _audit_panel(conn) -> None:
     rows = AO.audit(conn, "" if grp == "全部" else grp, t["id"] if t else None, who, int(days))
     st.caption(f"共 {len(rows)} 筆（最多顯示 500 筆）")
     if rows:
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        st.dataframe(pd.DataFrame(AO.localize_rows(rows)), hide_index=True, width="stretch")
 
 
 def _admins_panel(conn) -> None:

@@ -58,6 +58,22 @@ def _open(row: dict, back: str):
         st.session_state["workspace_page"] = row["處理頁"]
 
 
+def _meeting_credibility(conn, cfg, tid, today, fs):
+    """例會可信度（G6-02）與納入／排除疑似測試案的比較（G6-01、M6-06）。"""
+    from datetime import datetime, timezone
+
+    from . import admin_ops as AO
+    from . import datascope as DS
+    sus = [r["id"] for r in DS.listing(conn, tid) if r["狀態"].startswith("疑似")]
+    sus_amt = sum(r["報價金額"] for r in DS.listing(conn, tid) if r["id"] in sus)
+    st.caption(f"可信度：{fs['涵蓋']}，可納入期間預測 {fs['可納入期間預測占比']}｜疑似測試未分類 {len(sus)} 件"
+               f"（報價 {money(sus_amt)}）｜基準日 {today}｜更新 {AO.local_time(datetime.now(timezone.utc))}")
+    if sus:
+        with DS.scenario(out_ids=sus):
+            fs2 = M.forecast_state(M.expected_won(conn, cfg, tid, today))
+        st.caption(f"若排除疑似測試案：預估成交 {fs2['顯示']}（{fs2['涵蓋']}）。分類確認前，請以兩個數字並看。")
+
+
 def _decision_tracking(conn, tid, me, today):
     """決策成果追蹤（G3-14）：決策、執行人、預期成果，結案時填實際成果與後續改善。"""
     log = M.decisions_log(conn, tid)
@@ -109,6 +125,8 @@ def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = 
     _opts = ["嚴重度", "金額", "逾期天數", "期限"]
     _saved = _AS.get(conn, _pref_key, tid) or "嚴重度"
     _sort = st.segmented_control("排序", _opts, default=_saved if _saved in _opts else "嚴重度", key=f"{key}_sort") or _saved
+    st.caption("排序依據：嚴重度＝風險等級（重大異常 3、需處理 2、關注 1）；金額＝報價、客戶預算或影響金額中最大者；"
+               "逾期天數＝工作基準日減期限；期限＝最早到期在前。同分時依原本的嚴重度順序。")     # M6-05
     if _sort != _saved:
         _AS.put(conn, _pref_key, _sort, me["name"], tid)
         conn.commit()
@@ -143,8 +161,10 @@ def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = 
                     a, b = st.columns([5, 1], vertical_alignment="center")
                     tone = "red" if d["嚴重度"] >= 3 else "orange"
                     a.markdown(f":{tone}-badge[{safe_text(d['類型'])}] **{safe_text(d['客戶'])}** :gray[{safe_text(d['案號'])}]　"
-                               f"{safe_text(d['原因'])}  \n:gray[{d.get('金額意義') or '金額'} "
-                               f"{money(d['金額']) if d['金額'] else '—'}"
+                               f"{safe_text(d['原因'])}  \n:gray["
+                               + (f"{d.get('金額意義') or '金額'} {money(d['金額'])}" if d['金額'] else
+                                  "影響金額：尚未評估（查核或交辦回報後補上）")     # G6-04：不顯示 0 元
+                               +
                                f"｜期限 {d['期限'] or '未設定'}｜負責主管 {safe_text(d['負責主管'])}｜{safe_text(d['建議行動'])}]")
                     if d["追蹤"]:
                         a.caption(f"追蹤中：{safe_text(d['追蹤'])}")
@@ -169,24 +189,34 @@ def _forecast_panels(conn, cfg, tid, me, today):
     fc = M.forecast_completeness(conn, cfg, tid, today)
     fr = M.followup_rate(conn, cfg, tid, today)
     ae = M.assignment_effect(conn, tid, today)
-    ra = M.risk_amount([d for d in M.decision_list(conn, cfg, tid, me, today) if d["嚴重度"] >= 3])
+    from . import datascope as DS
+    _ok = DS.real_ids(conn, tid)      # 重大風險金額只算正式案件（測試／展示另列，S5／G6-01）
+    _sev = [d for d in M.decision_list(conn, cfg, tid, me, today) if d["嚴重度"] >= 3]
+    ra = M.risk_amount([d for d in _sev if not d.get("case_id") or d["case_id"] in _ok])
+    _ex = M.risk_amount([d for d in _sev if d.get("case_id") and d["case_id"] not in _ok])
     c = st.columns(4)
     c[0].metric("預測完整度", "—" if fc["完整度%"] is None else f"{fc['完整度%']}%",
                 f"缺報價 {fc['缺報價']}｜缺成交日 {fc['缺預計成交日']}｜缺機率依據 {fc['缺機率依據']}（共 {fc['進行中']} 件）",
                 delta_color="off", border=True)
     c[1].metric("高價值跟進安排率", "—" if fr["占比%"] is None else f"{fr['占比%']}%",
                 f"{fr['已排跟進']}／{fr['高價值案件']} 件（門檻 {money(fr['門檻'])}）", delta_color="off", border=True)
-    c[2].metric("交辦完成率", ae["狀態"] if ae["狀態"] != "可計算" else f"{ae['完成率%']}%",
-                f"逾期率 {ae['逾期率%'] if ae['逾期率%'] is not None else '—'}%｜平均回報 "
-                f"{ae['平均回報天數'] if ae['平均回報天數'] is not None else '—'} 天（{ae['期間']}）",
-                delta_color="off", border=True)
+    if ae["狀態"] == "可計算":
+        c[2].metric("交辦完成率", f"{ae['完成率%']}%",
+                    f"逾期率 {ae['逾期率%']}%｜平均回報 "
+                    f"{ae['平均回報天數'] if ae['平均回報天數'] is not None else '尚無回報'} 天（{ae['期間']}）",
+                    delta_color="off", border=True)
+    else:       # 無法計算時不顯示空白百分比，改給原因與入口（G6-09）
+        c[2].metric("交辦成效", ae["狀態"], delta=None, border=True)
+        c[2].button("前往建立交辦", key="ae_go", type="tertiary",
+                    on_click=lambda: st.session_state.update(workspace_page="風險與交辦"))
     c[3].metric("重大風險涉及金額", money(ra["去重金額"]),
                 f"{ra['案件數']} 件，同案只算一次（未去重 {money(ra['未去重加總'])}）", delta_color="off", border=True,
                 help="不是實際損失：金額性質不同，依下方拆分閱讀")
     if ra["性質"] or ra["尚未評估"]:
         st.caption("風險金額拆分：" + "｜".join(f"{k} {money(v)}" for k, v in ra["性質"].items())
                    + (f"｜尚未評估金額 {ra['尚未評估']} 件" if ra["尚未評估"] else "")
-                   + "　（商機預算不等於成交或損失金額）")
+                   + "　（商機預算不等於成交或損失金額）"
+                   + (f"｜已排除測試／展示案件 {money(_ex['去重金額'])}" if _ex["去重金額"] else ""))
     fs = M.forecast_state(M.expected_won(conn, cfg, tid, today))
     st.caption(f"可估算金額占比 {fs['可估算金額占比']}（{fs['可估']}／{fs['總件數']} 件）｜可納入期間預測占比 "
                f"{fs['可納入期間預測占比']}　ⓘ {fs['公式']}")
@@ -296,6 +326,7 @@ def overview_page(conn, cfg, tid, me, today, gemini_key: str = "", gemini_model:
         fs = M.forecast_state(ov["預估成交"])
         st.markdown(f"## 本月成交 {money(ov['成交金額'])}｜{ov['成交件數']} 件")
         st.markdown(f"## 達成率 {'未設定目標' if ov['達成率'] is None else str(ov['達成率']) + '%'}｜預估成交 {fs['顯示']}（{fs['涵蓋']}）")
+        _meeting_credibility(conn, cfg, tid, today, fs)
         items = M.decision_list(conn, cfg, tid, me, today)
         st.markdown(f"### 待決策 {sum(d['層級'] in ('重大異常', '待我核准') for d in items)} 件、"
                     f"風險訊號 {len(M.risk_signals(conn, cfg, tid, today))} 筆")
@@ -846,7 +877,9 @@ def admin_center(conn, cfg, tid, me, today):
     with t5:       # 主管查看與重新分類測試案（M5-01）
         from .datascope_ui import panel
         st.caption("正式統計只算「正式」案件；測試與展示案件照常列在待辦與清單中，並標示「測試」。")
-        panel(conn, me["name"], tid, key="mc_ds")
+        from .datascope_ui import requests_box
+        requests_box(conn, tid, me, key="mc_rq")
+        panel(conn, me["name"], tid, key="mc_ds", cfg=cfg, today=today)
     with t1:
         st.caption("只能替職等在你之下的人員開通或重設密碼；" +
                    ("業務主管與總經理的帳號由總經理或管理者開通。" if role == "業務主管" else "總經理帳號由管理者開通。"))

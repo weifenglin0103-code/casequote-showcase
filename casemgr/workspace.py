@@ -300,8 +300,10 @@ with st.sidebar:
     from casemgr import datascope as _DS
     _dc = _DS.counts(conn, TID)
     _ntest = _dc["測試案件"]
-    if _dc["疑似未分類"] and me["role"] in ("業務主管", "總經理"):
-        st.warning(f"疑似測試、尚未分類 {_dc['疑似未分類']} 件（仍計入正式統計），可在「管理中心」確認",
+    _np = len(_DS.requests(conn, TID, "待確認")) if me["role"] in ("業務主管", "總經理") else 0
+    if (_dc["疑似未分類"] or _np) and me["role"] in ("業務主管", "總經理"):
+        st.warning(f"疑似測試、尚未分類 {_dc['疑似未分類']} 件（仍計入正式統計）"
+                   + (f"；待確認分類申請 {_np} 件" if _np else "") + "，可在「管理中心 → 測試資料」確認",
                    icon=":material/science:")
     _DS.set_including(st.toggle(f"納入測試／示範資料（{_ntest} 件）", key="include_test_data", value=False,
                                 disabled=not _ntest,
@@ -1251,9 +1253,16 @@ elif page == "報價試算":
         # 報價錯誤引導：說明哪裡擋住、照順序修正，並列出目前的計價項目與未稅總額
         _rows_now = [{"代碼": str(r["代碼"]), "項目": str(r["項目"]), "金額": int(r["金額"] or 0)}
                      for _, r in items.iterrows()] if "items" in dir() else []
-        st.error(f"無法試算：{e}", icon=":material/block:")
         _tot = sum(r["金額"] for r in _rows_now)
-        st.markdown("**請依序修正**")
+        _manual = str(st.session_state.get(f"manual_{case['id']}") or "").strip()
+        _blank = _tot <= 0 and not _manual
+        if _blank:      # 還沒輸入時是起始狀態，不顯示錯誤（S6-07）
+            st.info("這是空白試算。請選一種方式開始：按上方「依已確認需求帶入計價項目」、用「載入最新版」或"
+                    "「從舊版或範本開始」複製上一版，或直接在計價表新增品項與金額。", icon=":material/add_circle:")
+        else:
+            st.error(f"無法試算：{e}", icon=":material/block:")
+        if not _blank:
+            st.markdown("**請依序修正**")
         _steps = []
         if not _rows_now or _tot <= 0:
             _steps.append("1. 按上方「依已確認需求帶入計價項目」，或在計價表填入各項成本金額（目前成本合計 0）")
@@ -1263,7 +1272,8 @@ elif page == "報價試算":
         if "人工" in str(e) or "未稅報價" in str(e):
             _steps.append(f"{len(_steps) + 1}. 若有填「人工改價」，請改成正數或清空")
         _steps.append(f"{len(_steps) + 1}. 修正後畫面會自動重算；只有阻擋原因才會停止建立版本，提醒不會")
-        st.markdown("\n".join(_steps))
+        if not _blank:
+            st.markdown("\n".join(_steps))
         if _rows_now:
             st.dataframe(pd.DataFrame(_rows_now), width="stretch", hide_index=True)
             st.caption(f"目前成本合計 {_tot:,} 元")

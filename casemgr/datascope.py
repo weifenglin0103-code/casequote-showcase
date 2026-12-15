@@ -20,6 +20,9 @@ CLASSES = ("正式", "展示", "測試")
 SUSPECT = ("（測試）", "(測試)", "測試", "示範", "演練", "test", "demo", "範例")
 LABEL = "測試"
 _INCLUDE: ContextVar[bool] = ContextVar("casemgr_include_test", default=False)
+# 分類影響試算用：暫時把指定案件當成排除（_EXTRA_OUT）或納入（_EXTRA_IN），不寫入資料庫
+_EXTRA_OUT: ContextVar[frozenset] = ContextVar("casemgr_extra_out", default=frozenset())
+_EXTRA_IN: ContextVar[frozenset] = ContextVar("casemgr_extra_in", default=frozenset())
 
 
 def including() -> bool:
@@ -45,7 +48,13 @@ def real_sql(alias: str = "") -> str:
         return ""
     p = f"{alias}." if alias else ""
     likes = " AND ".join(f"{p}company_name NOT LIKE '{x}%'" for x in PREFIXES)
-    return f" AND COALESCE({p}is_test,0)=0 AND COALESCE({p}data_class,'正式')='正式' AND {likes}"
+    base = f"COALESCE({p}is_test,0)=0 AND COALESCE({p}data_class,'正式')='正式' AND {likes}"
+    out_, in_ = _EXTRA_OUT.get(), _EXTRA_IN.get()
+    if out_:
+        base += f" AND {p}id NOT IN ({','.join(str(int(i)) for i in out_)})"
+    if in_:
+        base = f"(({base}) OR {p}id IN ({','.join(str(int(i)) for i in in_)}))"
+    return f" AND {base}"
 
 
 def is_test(case) -> bool:
@@ -180,7 +189,117 @@ def batches(conn, tenant_id=None) -> list[dict]:
     for e in conn.execute(sql, (tenant_id,) if tenant_id else ()):
         d = json.loads(e["detail"])
         b = out.setdefault(d["batch"], {"批次": d["batch"], "時間": e["at"][:16], "操作者": e["actor"], "改為": d["after"],
-                                       "件數": 0, "原因": d.get("reason", "")})
+                                       "件數": 0, "案件": [], "原分類": set(), "報價金額": 0, "原因": d.get("reason", "")})
         b["件數"] += 1
+        c = conn.execute("SELECT case_no FROM cases WHERE id=?", (e["case_id"],)).fetchone()
+        b["案件"].append(c["case_no"] if c else str(e["case_id"]))
+        b["原分類"].add(d.get("before", ""))
+        from .dashboards import case_amount
+        b["報價金額"] += case_amount(conn, e["case_id"]) or 0
     undone = {json.loads(e["detail"])["batch"] for e in conn.execute("SELECT detail FROM events WHERE kind='復原資料分類'")}
-    return [{**b, "狀態": "已復原" if b["批次"] in undone else "有效"} for b in out.values()]
+    res = []
+    for b in out.values():
+        changed_later = any(conn.execute("SELECT 1 FROM events WHERE kind='資料分類' AND case_id IN (SELECT id FROM cases"
+                                         " WHERE case_no=?) AND detail NOT LIKE ? AND at>?",
+                                         (cn, f'%"batch": "{b["批次"]}"%', b["時間"])).fetchone() for cn in b["案件"])
+        state = "已復原" if b["批次"] in undone else ("需人工確認（之後又被改過）" if changed_later else "可復原")
+        res.append({**b, "案件": "、".join(b["案件"]), "原分類": "、".join(sorted(b["原分類"])), "狀態": state})
+    return res
+
+
+# ---------- 分類前後的完整影響（M6-01、M6-06、A4-01、G6-01） ----------
+@contextmanager
+def scenario(out_ids=(), in_ids=()):
+    a, b = _EXTRA_OUT.set(frozenset(out_ids)), _EXTRA_IN.set(frozenset(in_ids))
+    try:
+        yield
+    finally:
+        _EXTRA_OUT.reset(a)
+        _EXTRA_IN.reset(b)
+
+
+def real_ids(conn, tenant_id: int) -> set:
+    """目前口徑下算作正式統計的案件 id（含試算情境）。"""
+    return {r["id"] for r in conn.execute("SELECT id FROM cases WHERE tenant_id=?" + real_sql(), (tenant_id,))}
+
+
+def metrics(conn, cfg, tenant_id: int, as_of) -> dict:
+    from . import management as M
+    exp = M.expected_won(conn, cfg, tenant_id, as_of)
+    fs = M.forecast_state(exp)
+    ok = real_ids(conn, tenant_id)
+    risk = M.risk_amount([r for r in M.risk_signals(conn, cfg, tenant_id, as_of) if r["嚴重度"] >= 3 and r["case_id"] in ok])
+    n = conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (tenant_id,)).fetchone()[0]
+    return {"正式案件": n, "可估案件": fs["可估"], "預估成交": fs["顯示"],
+            "重大風險金額": risk["去重金額"], "高價值案件": M.followup_rate(conn, cfg, tenant_id, as_of)["高價值案件"]}
+
+
+def impact(conn, cfg, case_ids: list[int], to: str, as_of) -> list[dict]:
+    """每家受影響公司（與平台合計）分類前後的正式案件數、可估案件、預估成交、重大風險金額與高價值案件。
+    只試算、不寫入。"""
+    ids = [int(i) for i in case_ids]
+    tids = sorted({r["tenant_id"] for r in conn.execute(
+        f"SELECT tenant_id FROM cases WHERE id IN ({','.join('?' * len(ids))})", ids)}) if ids else []
+    rows = []
+    for t in tids:
+        name = conn.execute("SELECT name FROM tenants WHERE id=?", (t,)).fetchone()["name"]
+        before = metrics(conn, cfg, t, as_of)
+        with scenario(out_ids=ids if to != "正式" else (), in_ids=ids if to == "正式" else ()):
+            after = metrics(conn, cfg, t, as_of)
+        for k in before:
+            rows.append({"範圍": name, "指標": k, "分類前": before[k], "分類後": after[k]})
+    allt = [r["id"] for r in conn.execute("SELECT id FROM tenants")]
+    pb = sum(conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (t,)).fetchone()[0] for t in allt)
+    with scenario(out_ids=ids if to != "正式" else (), in_ids=ids if to == "正式" else ()):
+        pa = sum(conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + real_sql(), (t,)).fetchone()[0] for t in allt)
+    rows.append({"範圍": "平台合計", "指標": "正式案件", "分類前": pb, "分類後": pa})
+    return rows
+
+
+# ---------- 分類申請：業務申請、主管確認或駁回（M6-02、A4-04、S6-01） ----------
+REASONS = ("驗收或教育訓練用的測試案", "展示用的示範資料", "重複建立的案件", "確認為正式客戶")
+
+
+def request(conn, tenant_id: int, case_id: int, to: str, actor: str, reason: str) -> int:
+    if to not in CLASSES:
+        raise CaseError("分類只能是：" + "、".join(CLASSES))
+    if not (reason or "").strip():
+        raise CaseError("請寫明申請原因")
+    c = get_case(conn, tenant_id, case_id)
+    if conn.execute("SELECT 1 FROM class_requests WHERE case_id=? AND status='待確認'", (case_id,)).fetchone():
+        raise CaseError("這個案件已有待主管確認的分類申請")
+    cur = conn.execute("INSERT INTO class_requests (tenant_id, case_id, from_class, to_class, reason, requested_by)"
+                       " VALUES (?,?,?,?,?,?)", (tenant_id, case_id, class_of(c), to, reason.strip()[:300], actor))
+    log_event(conn, tenant_id, case_id, "申請資料分類", actor, to=to, reason=reason.strip())
+    conn.commit()
+    return cur.lastrowid
+
+
+def decide(conn, tenant_id: int, req_id: int, approve: bool, actor: str, role: str, note: str = "") -> None:
+    if role not in ("業務主管", "總經理"):
+        raise CaseError("只有業務主管或總經理可以確認分類申請")
+    r = conn.execute("SELECT * FROM class_requests WHERE id=? AND tenant_id=?", (req_id, tenant_id)).fetchone()
+    if r is None or r["status"] != "待確認":
+        raise CaseError("這筆申請已處理")
+    if not approve and not (note or "").strip():
+        raise CaseError("駁回請寫明原因，申請人會看到")
+    if approve:
+        classify(conn, [r["case_id"]], r["to_class"], actor, f"核准 {r['requested_by']} 的申請：{r['reason']}",
+                 tenant_id=tenant_id)
+    conn.execute("UPDATE class_requests SET status=?, decided_by=?, decided_at=datetime('now'), note=? WHERE id=?",
+                 ("已核准" if approve else "已駁回", actor, (note or "").strip()[:300] or None, req_id))
+    log_event(conn, tenant_id, r["case_id"], "分類申請" + ("核准" if approve else "駁回"), actor,
+              requester=r["requested_by"], note=(note or "").strip())
+    conn.commit()
+
+
+def requests(conn, tenant_id: int, status: str = "", case_id=None) -> list[dict]:
+    sql = ("SELECT r.*, c.case_no, c.company_name FROM class_requests r JOIN cases c ON c.id=r.case_id WHERE r.tenant_id=?")
+    args: list = [tenant_id]
+    if status:
+        sql += " AND r.status=?"
+        args.append(status)
+    if case_id:
+        sql += " AND r.case_id=?"
+        args.append(case_id)
+    return [dict(r) for r in conn.execute(sql + " ORDER BY r.id DESC", args)]

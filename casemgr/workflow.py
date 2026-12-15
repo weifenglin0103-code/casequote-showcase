@@ -18,9 +18,11 @@ def _owner_email(conn, tenant_id: int, owner: str | None) -> list[str]:
     return [row["email"]] if row and row["email"] else []
 
 
-def _mark_quote_sent(conn, tenant_id: int, quote, sent_on: date, actor: str) -> None:
-    conn.execute("UPDATE quotes SET status='已寄出', sent_on=? WHERE id=?", (sent_on.isoformat(), quote["id"]))
-    log_event(conn, tenant_id, quote["case_id"], "報價已寄出", actor, version=quote["version"], sent_on=sent_on)
+def _mark_quote_sent(conn, tenant_id: int, quote, sent_on: date, actor: str, mode: str = "live") -> None:
+    """測試模式寄到測試信箱時，流程可以往下測，但標記 sent_mode='test'，正式寄送待辦仍保留（S6-03）。"""
+    conn.execute("UPDATE quotes SET status='已寄出', sent_on=?, sent_mode=? WHERE id=?",
+                 (sent_on.isoformat(), mode, quote["id"]))
+    log_event(conn, tenant_id, quote["case_id"], "報價已寄出", actor, version=quote["version"], sent_on=sent_on, mode=mode)
     conn.commit()
 
 
@@ -45,8 +47,8 @@ def send_quote(conn, cfg: Config, settings: MailSettings, tenant_id: int, quote_
                   cc=_owner_email(conn, tenant_id, case["owner"]), subject=f"[{data['quote_no']}] 報價單",
                   body=body, actor=actor, attachment=att, precheck=precheck,
                   holidays=cfg.common.holidays or ())
-    if r["status"] == "已寄出":
-        _mark_quote_sent(conn, tenant_id, q, sent_on, actor)
+    if r["status"] == "已寄出":       # 測試模式寄出的只到測試信箱：標記 test，正式寄送待辦保留（S6-03）
+        _mark_quote_sent(conn, tenant_id, q, sent_on, actor, mode="test" if settings.mode == "test" else "live")
     return r
 
 

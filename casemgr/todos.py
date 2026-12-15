@@ -144,18 +144,21 @@ def set_due(conn, tenant_id: int, items: list[tuple[int, str]], actor: str, role
             no_due_reason: str = "") -> int:
     """主管批次替無期限待辦設處理期限；或記錄刻意不設期限的原因（之後批次設定會排除）。"""
     from .cases import CaseError, get_case
-    if role not in ("業務主管", "總經理"):
-        raise CaseError("只有業務主管或總經理可以設定處理期限")
     if due is None and not (no_due_reason or "").strip():
         raise CaseError("請選擇期限，或填寫不設期限的原因")
     for cid, event in items:
-        get_case(conn, tenant_id, cid)
+        c = get_case(conn, tenant_id, cid)
+        if role not in ("業務主管", "總經理") and c["owner"] != actor:    # 負責業務也能替自己的待辦設期限（S6-08）
+            raise CaseError("只有負責業務或主管可以設定處理期限")
         conn.execute("INSERT INTO todo_due (case_id, event, due, no_due_reason, set_by) VALUES (?,?,?,?,?)"
                      " ON CONFLICT(case_id, event) DO UPDATE SET due=excluded.due, no_due_reason=excluded.no_due_reason,"
                      " set_by=excluded.set_by",
                      (cid, event, due.isoformat() if due else None, None if due else no_due_reason.strip(), actor))
     conn.commit()
     return len(items)
+
+
+NO_DUE_REASONS = ("等客戶回覆", "等主管決定", "等管理者處理", "長期追蹤", "測試資料")   # M6-04
 
 
 def intentionally_open(t: dict) -> bool:

@@ -453,18 +453,32 @@ def _test_flag(conn, tid, case, me):
     elif cls != "正式":
         st.info(f"{cls}案件：不計入正式業績、預估成交與週報（切換「納入測試／示範資料」才會一併計入）",
                 icon=":material/science:")
+    mine = DS.requests(conn, tid, case_id=case["id"])
+    if mine and mine[0]["status"] != "待確認" and mine[0]["requested_by"] == me["name"]:
+        st.caption(f"你的分類申請（改為{mine[0]['to_class']}）{mine[0]['status']}"
+                   + (f"：{mine[0]['note']}" if mine[0]["note"] else "") + f"（{mine[0]['decided_by']}）")
+    is_mgr = me["role"] in ("業務主管", "總經理")
     with st.popover(f"資料分類：{cls}", icon=":material/science:"):     # 正式／展示／測試轉換入口（S5-01）
+        from .datascope_ui import reason_input
+        pend = [r for r in mine if r["status"] == "待確認"]
+        if pend and not is_mgr:
+            st.info(f"已申請改為「{pend[0]['to_class']}」，等待主管確認（{pend[0]['created_at'][:16]} UTC）")
+            return
         to = st.radio("改為", DS.CLASSES, index=DS.CLASSES.index(cls), horizontal=True, key=f"tst_c_{case['id']}")
-        reason = st.text_input("原因（必填，會留在稽核紀錄）", key=f"tst_r_{case['id']}")
+        reason = reason_input(f"tst_{case['id']}")
         if to != cls:
             pv = DS.preview(conn, [case["id"]], to)
             st.caption(f"影響：移出正式統計 {pv['移出正式統計']} 件、移入 {pv['移入正式統計']} 件，"
                        f"報價金額 NT$ {pv['影響報價金額']:,}")
-        if st.button("確認分類", key=f"tst_b_{case['id']}", type="primary", disabled=to == cls):
+        label = "確認分類" if is_mgr else "送主管確認"    # 業務提出申請，主管確認後才生效（S6-01、M6-02）
+        if st.button(label, key=f"tst_b_{case['id']}", type="primary", disabled=to == cls or not reason):
             try:
-                if me["role"] not in ("業務主管", "總經理") and me["name"] != case["owner"]:
-                    raise CaseError("只有負責業務或主管可以分類")
-                DS.classify(conn, [case["id"]], to, me["name"], reason, tenant_id=tid)
+                if is_mgr:
+                    DS.classify(conn, [case["id"]], to, me["name"], reason, tenant_id=tid)
+                else:
+                    if me["name"] != case["owner"]:
+                        raise CaseError("只有負責業務可以申請分類")
+                    DS.request(conn, tid, case["id"], to, me["name"], reason)
                 st.rerun()
             except CaseError as e:
                 st.error(str(e))

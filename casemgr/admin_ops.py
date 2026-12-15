@@ -850,3 +850,66 @@ def plain_changelog(text: str, limit: int = 12) -> list[dict]:
         if len(out) >= limit:
             break
     return out
+
+
+def age_text(ts, now: Optional[datetime] = None, valid_hours: int = 24) -> str:
+    """檢查時效（A4-08）：距今多久；超過有效期限提示重查。"""
+    if not ts or "未" in str(ts) or "從未" in str(ts):
+        return "未檢查"
+    now = now or datetime.now(timezone.utc)
+    s = str(ts).replace(" UTC", "").replace("T", " ")[:19]
+    try:
+        t = datetime.strptime(s, "%Y-%m-%d %H:%M:%S" if len(s) > 16 else "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    h = (now - t).total_seconds() / 3600
+    txt = f"{int(h * 60)} 分鐘前" if h < 1 else f"{h:.0f} 小時前" if h < 48 else f"{h / 24:.0f} 天前"
+    return txt + ("（已超過 24 小時，建議重查）" if h > valid_hours else "")
+
+
+def localize_rows(rows: list[dict], keys=("最後檢查", "最後成功", "時間", "上次執行（UTC）", "下次預計（UTC）")) -> list[dict]:
+    """把表格中的 UTC 時間欄位換成台北時間並保留時區名稱（A4-07）。"""
+    out = []
+    for r in rows:
+        r2 = {}
+        for k, v in r.items():
+            if k in keys and v and any(ch.isdigit() for ch in str(v)):
+                r2[k.replace("（UTC）", "")] = local_time(v)
+            else:
+                r2[k] = v
+        out.append(r2)
+    return out
+
+
+# ---------- 資料品質健檢（A4-09） ----------
+def data_quality_checks(conn) -> list[dict]:
+    """非破壞性的資料品質檢查：每項列出問題筆數與處理入口。"""
+    from . import datascope as DS
+    from .management import ACTIVE
+    from .quotes import exception_reasons
+    act = ",".join(f"'{x}'" for x in ACTIVE)
+    rows = []
+
+    def add(item, n, how, detail=""):
+        rows.append({"項目": item, "結果": "通過" if n == 0 else f"{n} 筆待處理", "說明": detail, "處理方式": "" if n == 0 else how})
+    sus = [r for r in DS.listing(conn) if r["狀態"].startswith("疑似")]
+    add("疑似測試案未分類", len(sus), "測試資料 → 確認分類", "、".join(f"{r['公司']} {r['案號']}" for r in sus[:5]))
+    no_owner = conn.execute(f"SELECT COUNT(*) FROM cases WHERE stage IN ({act}) AND (owner IS NULL OR owner='')").fetchone()[0]
+    add("進行中案件沒有負責人", no_owner, "前台由主管指定負責人")
+    no_close = conn.execute(f"SELECT COUNT(*) FROM cases WHERE stage IN ({act}) AND expected_close_on IS NULL").fetchone()[0]
+    add("進行中案件缺預計成交日", no_close, "前台案件頁補預計成交日（期間預測需要）")
+    miss = 0
+    for q in conn.execute("SELECT * FROM quotes WHERE status IN ('已核准','已寄出')"):
+        if exception_reasons(q) and conn.execute("SELECT 1 FROM approvals WHERE quote_id=? AND decision IN ('核准','附條件核准')"
+                                                  " AND COALESCE(TRIM(note),'')=''", (q["id"],)).fetchone():
+            miss += 1
+    add("例外報價缺核准意見", miss, "請核准人補充說明（新規則已強制填寫，舊資料需補）")
+    left = conn.execute("SELECT COUNT(*) FROM staff WHERE active=0 AND username IS NOT NULL").fetchone()[0]
+    add("離職人員仍有帳號", left, "已開通 → 停權")
+    cross = conn.execute("SELECT COUNT(*) FROM (SELECT lower(email) e FROM staff WHERE active=1 AND email IS NOT NULL"
+                         " GROUP BY lower(email) HAVING COUNT(DISTINCT tenant_id)>1)").fetchone()[0]
+    add("跨公司共用同一信箱", cross, "公司管理 → 修正人員信箱（避免跨公司登入混淆）")
+    bad_owner = conn.execute("SELECT COUNT(*) FROM cases c WHERE c.owner IS NOT NULL AND c.owner!='' AND NOT EXISTS"
+                             " (SELECT 1 FROM staff s WHERE s.tenant_id=c.tenant_id AND s.name=c.owner)").fetchone()[0]
+    add("案件負責人不在同公司名單（隔離檢查）", bad_owner, "前台重新指定負責人")
+    return rows

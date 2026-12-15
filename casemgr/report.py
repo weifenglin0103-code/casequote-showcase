@@ -143,10 +143,14 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
     for o in conn.execute("SELECT o.*, c.case_no, c.company_name, c.owner FROM outbox o LEFT JOIN cases c ON c.id=o.case_id"
                           " WHERE o.tenant_id=? AND o.status IN ('結果不明','寄送中','失敗',?)", (tenant_id, PREVIEW)):
         if o["status"] == PREVIEW and o["case_no"]:
-            add(o, f"寄送{o['send_type']}", "", o["status"], "只產生預覽 .eml，尚未實際寄出（寄信模式 dryrun）",
-                "設定寄信（MAIL_MODE=test 與測試信箱）後正式寄出")
+            add(o, f"寄送{o['send_type']}", "", o["status"], "系統目前只產生預覽、不會寄給客戶（等待管理者開啟寄信）",
+                "可先下載預覽自行寄給客戶並記錄聯絡；或通知管理者開啟正式寄信後重寄")
         elif o["case_no"]:
             add(o, f"寄送{o['send_type']}", "", o["status"], o["error"] or "", "人工確認對方是否收到，再標記結果或重寄")
+    for q in conn.execute("SELECT q.*, c.case_no, c.company_name, c.owner FROM quotes q JOIN cases c ON c.id=q.case_id"
+                          " WHERE c.tenant_id=? AND q.status='已寄出' AND q.sent_mode='test'", (tenant_id,)):
+        add(q, "正式寄送", "", "只寄到測試信箱", f"報價 v{q['version']} 只寄到測試信箱，客戶尚未收到",
+            "正式上線後重寄給客戶；或下載報價單自行寄出並記錄聯絡")
     for q in conn.execute("SELECT q.*, c.case_no, c.company_name, c.owner FROM quotes q JOIN cases c ON c.id=q.case_id"
                           " WHERE c.tenant_id=? AND q.status IN ('待送核','待加簽')", (tenant_id,)):
         add(q, "報價核准", "", q["status"], f"報價 v{q['version']} 等待「{pending_role(conn, q)}」核准", "請核准人審閱")

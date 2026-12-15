@@ -455,6 +455,21 @@ CREATE TABLE IF NOT EXISTS service_checks (
     actor TEXT,
     at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- 資料分類申請：業務申請、主管確認或駁回
+CREATE TABLE IF NOT EXISTS class_requests (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    from_class TEXT,
+    to_class TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '待確認',
+    decided_by TEXT,
+    decided_at TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 -- 全系統的管理操作（不屬於任何一家公司）：管理者權限、週報同步、異常處理
 CREATE TABLE IF NOT EXISTS admin_events (
     id INTEGER PRIMARY KEY,
@@ -518,7 +533,8 @@ MIGRATIONS = {
     "quotes": {"quote_no": "TEXT", "included": "TEXT", "excluded": "TEXT", "sent_on": "TEXT",
                "replied_on": "TEXT", "customer_decision": "TEXT",   # 客戶回覆日；客戶要求改價／確認
                "special_terms": "TEXT", "payment_terms": "TEXT", "submit_note": "TEXT",  # 特殊條款、付款條件、送審原因
-               "approval_reasons": "TEXT"},                         # 分級授權判斷依據（JSON）
+               "approval_reasons": "TEXT",
+               "sent_mode": "TEXT"},                                # live／test：測試信箱寄出不算客戶已收到                         # 分級授權判斷依據（JSON）
     "weekly_reports": {"manager_note": "TEXT", "note_by": "TEXT", "note_at": "TEXT"},   # 主管批註
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",

@@ -169,6 +169,27 @@ def priority_list(conn, tid: int, actor: str, groups: list[dict], today: date, k
                 b = t["分類"]
                 st.markdown(f":{TONE[b]}-badge[{BUCKET_LABEL[b]}] **{t['事件']}**　{safe_text(t['原因'])}  \n"
                             f":gray[期限 {due_text(t)}｜下一步：{safe_text(t['下一步'])}]")
+            nodue = [t for t in g["items"] if not t["期限"]]
+            if can_act and nodue:      # 無期限快捷設定（S6-08）與不設期限原因（M6-04）
+                with st.popover(f"設定期限（{len(nodue)} 項未設）", icon=":material/event:"):
+                    opt = st.radio("期限", ["今天", "明天", "三天內", "下週", "自訂日期", "暫不設定"], horizontal=True,
+                                   key=f"{key}_dq_{g['case_id']}")
+                    days = {"今天": 0, "明天": 1, "三天內": 3, "下週": 7}.get(opt)
+                    d_ = None
+                    why = ""
+                    if opt == "自訂日期":
+                        d_ = st.date_input("日期", value=today + timedelta(days=2), min_value=today, key=f"{key}_dqd_{g['case_id']}")
+                    elif days is not None:
+                        d_ = today + timedelta(days=days)
+                    else:
+                        why = st.selectbox("不設期限的原因", T.NO_DUE_REASONS, key=f"{key}_dqr_{g['case_id']}")
+                    if st.button("套用", key=f"{key}_dqok_{g['case_id']}", type="primary"):
+                        try:
+                            T.set_due(conn, tid, [(g["case_id"], t["事件"]) for t in nodue], actor,
+                                      viewer_role(conn, tid, actor), d_, f"刻意不設期限：{why}" if why else "")
+                            st.rerun()
+                        except CaseError as e:
+                            st.error(str(e))
             if show_primary and len(g["items"]) > 1:    # 說明為什麼主按鈕先做這件（S5-03）
                 st.caption(f":material/help: 先「{p['處理']}」：「{p['事件']}」期限最早、影響最大；其他事項可用下方按鈕處理。")
             if can_act:
