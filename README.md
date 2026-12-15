@@ -268,7 +268,7 @@ password_hash = "pbkdf2_sha256$..."
 
 Secrets 只收雜湊，不收明碼；不要把雜湊或密碼寫進 repo。
 
-沒有本機 Python 也可以：用瀏覽器開啟 `scripts/secrets_generator.html`（下載後直接開檔，密碼只在瀏覽器裡計算、不會送出），輸入管理者密碼與示範帳號共用密碼，就會產生上面這段 TOML（含聆悅三種職等的示範帳號），整段貼到 Secrets 即可。
+沒有本機 Python 也可以：用瀏覽器開啟 scripts/secrets_generator.html（下載後直接開檔，全部在瀏覽器裡計算、不會送出），依序填管理者密碼、示範帳號、AI（Gemini）、Supabase、寄信與公司收信信箱（只有管理者必填），按「產生 Secrets」後整段貼到 Secrets；可複製或下載成 secrets.toml。這個 HTML 檔可以傳給組員，產生出來的內容含金鑰，只能貼進 Secrets。
 
 **從舊版（PIN 登入）升級**：舊的 PIN 不再使用，每個人要重新註冊帳號；`scripts/set_pin.py` 已移除，原本的 `[pins]` 與 `CASEMGR_ADMIN_PIN_HASH` 設定改用上面兩項。
 
