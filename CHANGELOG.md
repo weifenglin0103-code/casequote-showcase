@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **16:08** — **後台第五輪 A5 平台與企業權限分工：服務方案（方案、席次上限、服務狀態、到期日；暫停前列影響與復原、須寫原因，員工與營運資料不動）；授權席次滿不能開通（重設密碼不佔席次），服務暫停或到期不能登入；企業總經理或主管核准臨時技術支援（指定人員、用途、資料範圍、唯讀或唯讀＋匯出、最長 7 天、可撤銷、到期失效、不能擴大），企業可查自己的支援紀錄；後端授權矩陣（讀取、匯出、寫入、背景工作依企業與角色判斷，平台永不能寫入，拒絕寫入稽核）；資料層隔離檢查在記憶體副本執行（每張表可追到企業、跨企業關聯、附件路徑依企業分開）；平台稽核只查平台操作並分頁、可授權匯出 CSV；頁面耗時與版本監控；帳號編輯不再列案號；兩家企業可見範圍的隔離驗收測試** — Claude (`3cc43a8`)
+  - 異動檔案：`app.py`, `casemgr/admin_ops.py`, `casemgr/auth.py`, `casemgr/db.py`, `casemgr/invites.py`, `casemgr/login_page.py`, `casemgr/manager_pages.py`, `casemgr/platform_policy.py`, `tests/test_round4_admin.py`, `tests/test_round7_platform.py`
 - **15:57** — **前台第七輪與後台第五輪試用改善：分類影響預覽只顯示本公司並加變化欄、幣別與統計範圍，無法估算不以 0 元取代；7／30／90 天預測不再輸出 None、0／0，拆出總案量、已填與未填成交日、本期可估件數；保守／基準／樂觀並列包含與排除疑似案；待辦分列案件負責人與當前責任人，團隊表另計等待他人，新增逐筆對帳（業務、主管、企業管理者、等待客戶、未分派）；簽核、退回、狀態與異動紀錄標示台北時區到秒；升級門檻的影響金額未評估不寫 0 元；平台後台移除測試資料分頁與案件量，資料品質健檢只列筆數，案號明細改在企業管理中心；後台未檢查件數與上線健檢同一口徑（含寄信模式）** — Claude (`64a79f8`)
   - 異動檔案：`casemgr/admin_ops.py`, `casemgr/case_page.py`, `casemgr/dashboard_pages.py`, `casemgr/datascope.py`, `casemgr/datascope_ui.py`, `casemgr/insights.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/quotes.py`, `casemgr/report.py`, `casemgr/team.py`, `casemgr/workspace.py`, `tests/test_round4.py`, `tests/test_round5.py`, `tests/test_round7.py`
 - **15:16** — **分類影響表的重大風險金額改用 NT$ 千分位顯示** — Claude (`4f5ebbd`)
