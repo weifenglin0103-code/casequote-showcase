@@ -1,7 +1,7 @@
 """業務主管與總經理的管理頁：經營總覽、風險與交辦、團隊、財務收款、每週會議週報、管理中心。"""
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -104,6 +104,26 @@ def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = 
     if not items:
         st.success("目前沒有需要決策的事項。")
         return
+    from . import app_settings as _AS        # 排序方式（M5-02）：記住每位主管的選擇
+    _pref_key = f"decision_sort:{me['name']}"
+    _opts = ["嚴重度", "金額", "逾期天數", "期限"]
+    _saved = _AS.get(conn, _pref_key, tid) or "嚴重度"
+    _sort = st.segmented_control("排序", _opts, default=_saved if _saved in _opts else "嚴重度", key=f"{key}_sort") or _saved
+    if _sort != _saved:
+        _AS.put(conn, _pref_key, _sort, me["name"], tid)
+        conn.commit()
+
+    def _od(d):
+        try:
+            return max(0, (today - date.fromisoformat(str(d.get("期限"))[:10])).days)
+        except ValueError:
+            return 0
+    if _sort == "金額":
+        items.sort(key=lambda d: -(d.get("金額") or 0))
+    elif _sort == "逾期天數":
+        items.sort(key=lambda d: -_od(d))
+    elif _sort == "期限":
+        items.sort(key=lambda d: str(d.get("期限") or "9999"))
     shown = 0
     for tier in tiers:
         rows = [d for d in items if d["層級"] == tier]
@@ -156,12 +176,20 @@ def _forecast_panels(conn, cfg, tid, me, today):
                 delta_color="off", border=True)
     c[1].metric("高價值跟進安排率", "—" if fr["占比%"] is None else f"{fr['占比%']}%",
                 f"{fr['已排跟進']}／{fr['高價值案件']} 件（門檻 {money(fr['門檻'])}）", delta_color="off", border=True)
-    c[2].metric("交辦完成率", "—" if ae["完成率%"] is None else f"{ae['完成率%']}%",
+    c[2].metric("交辦完成率", ae["狀態"] if ae["狀態"] != "可計算" else f"{ae['完成率%']}%",
                 f"逾期率 {ae['逾期率%'] if ae['逾期率%'] is not None else '—'}%｜平均回報 "
                 f"{ae['平均回報天數'] if ae['平均回報天數'] is not None else '—'} 天（{ae['期間']}）",
                 delta_color="off", border=True)
     c[3].metric("重大風險涉及金額", money(ra["去重金額"]),
-                f"{ra['案件數']} 件，同案只算一次（未去重 {money(ra['未去重加總'])}）", delta_color="off", border=True)
+                f"{ra['案件數']} 件，同案只算一次（未去重 {money(ra['未去重加總'])}）", delta_color="off", border=True,
+                help="不是實際損失：金額性質不同，依下方拆分閱讀")
+    if ra["性質"] or ra["尚未評估"]:
+        st.caption("風險金額拆分：" + "｜".join(f"{k} {money(v)}" for k, v in ra["性質"].items())
+                   + (f"｜尚未評估金額 {ra['尚未評估']} 件" if ra["尚未評估"] else "")
+                   + "　（商機預算不等於成交或損失金額）")
+    fs = M.forecast_state(M.expected_won(conn, cfg, tid, today))
+    st.caption(f"可估算金額占比 {fs['可估算金額占比']}（{fs['可估']}／{fs['總件數']} 件）｜可納入期間預測占比 "
+               f"{fs['可納入期間預測占比']}　ⓘ {fs['公式']}")
     with st.expander("報價漏斗、缺漏案件與交辦成效明細"):
         st.markdown("**報價漏斗**（每案取最新一版，金額含稅）")
         st.dataframe(pd.DataFrame(M.quote_funnel(conn, tid)), width="stretch", hide_index=True)
@@ -516,11 +544,19 @@ def team_page(conn, cfg, tid, me, today):
                      width="stretch", hide_index=True)
     from . import insights as IN
     sug = IN.team_suggestions(conn, cfg, tid, today)
-    st.subheader("團隊建議（規則）")
+    st.subheader("人力平衡（規則）")
     if sug:
         st.dataframe(pd.DataFrame(sug), width="stretch", hide_index=True)
     else:
-        st.caption("目前沒有需要調整的地方（依點數、逾期、退件規則判斷）。")
+        st.caption("人力負荷不需要調整（依點數、逾期、退件規則判斷）。這不代表案件沒有風險，請看下方。")
+    st.subheader("需介入的案件風險")      # 人力與案件風險分列（M5-05）
+    _rs = [r for r in M.risk_signals(conn, cfg, tid, today) if r["嚴重度"] >= 2]
+    if _rs:
+        st.dataframe(pd.DataFrame([{"負責人": r.get("負責", ""), "案號": r.get("案號", ""),
+                                    "客戶": r.get("客戶", ""), "訊號": r["訊號"], "原因": r["原因"]} for r in _rs]),
+                     width="stretch", hide_index=True)
+    else:
+        st.caption("目前沒有需要主管介入的案件風險。")
     st.subheader("分派與交接")
     sugg = TM.suggest_owner(conn, cfg, tid, today)
     if sugg:
@@ -806,7 +842,11 @@ def admin_center(conn, cfg, tid, me, today):
     from . import approval_policy as AP
     TU.flash()
     role = me["role"]
-    t1, t2, t3, t4 = st.tabs(["帳號與邀請碼", "業績目標", "分級授權規則", "異動紀錄"])
+    t1, t2, t3, t4, t5 = st.tabs(["帳號與邀請碼", "業績目標", "分級授權規則", "異動紀錄", "測試資料"])
+    with t5:       # 主管查看與重新分類測試案（M5-01）
+        from .datascope_ui import panel
+        st.caption("正式統計只算「正式」案件；測試與展示案件照常列在待辦與清單中，並標示「測試」。")
+        panel(conn, me["name"], tid, key="mc_ds")
     with t1:
         st.caption("只能替職等在你之下的人員開通或重設密碼；" +
                    ("業務主管與總經理的帳號由總經理或管理者開通。" if role == "業務主管" else "總經理帳號由管理者開通。"))

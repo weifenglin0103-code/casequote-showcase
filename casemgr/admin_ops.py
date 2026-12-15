@@ -33,7 +33,7 @@ SCOPES = {
 TABS_BY_SCOPE = {
     "平台": None,   # None＝全部
     "公司": ("總覽", "邀請碼", "待開通", "已開通", "公司管理"),
-    "維運": ("總覽", "系統狀態", "維運", "操作稽核"),
+    "維運": ("總覽", "系統狀態", "維運", "測試資料", "操作稽核"),
     "稽核": ("總覽", "操作稽核", "維運"),
 }
 
@@ -666,3 +666,187 @@ def apply_rules(conn, src_tid: int, dst_tids: list[int], actor: str) -> int:
         TR.set_rules(conn, t, src, actor)
     conn.commit()
     return len(dst_tids)
+
+
+# ---------- 一鍵健檢（A3-03、A3-14） ----------
+HEALTH_ITEMS = ("Supabase", "帳號同步", "Gemini", "備份還原演練", "寄信模式")
+
+
+def _check_one(conn, item: str, secret, actor: str) -> tuple[bool, str]:
+    """單項非破壞性檢查：不寄信、不改帳號資料、不還原正式資料庫。"""
+    if item == "Supabase":
+        from .supabase_check import run
+        rows = run(secret)
+        bad = [r["項目"] for r in rows if not r["ok"]]
+        return not bad, "全部通過" if not bad else "未通過：" + "、".join(bad)
+    if item == "帳號同步":
+        from . import cred_store
+        from .runtime import credential_store
+        store = credential_store()
+        if store is None:
+            return False, "沒有 Supabase 設定，帳號不會同步"
+        n = cred_store.push_missing(conn, store)          # 只補寫缺少的帳號，不覆蓋既有資料
+        return True, f"本機與 Supabase 帳號一致（補寫 {n} 個）"
+    if item == "Gemini":
+        from . import ai_extract as AX
+        key = secret("GEMINI_API_KEY")
+        if not key:
+            return False, "Secrets 沒有 GEMINI_API_KEY"
+        model = secret("GEMINI_MODEL") or AX.DEFAULT_MODEL
+        AX.call_gemini("請只回答 OK 兩個字母。", key, model, timeout=30, as_json=False)   # 固定字串，不含客戶資料
+        return True, f"模型 {AX._working.get(model, model)} 可用"
+    if item == "備份還原演練":
+        from .db_sync import LATEST
+        from .runtime import db_syncer
+        sy = db_syncer()
+        if sy.store is None:
+            return False, "沒有 Supabase 設定，無法下載備份"
+        rows = restore_drill(conn, sy.store.download(LATEST) or b"")
+        bad = [r["資料表"] for r in rows if r["結果"] == "不一致"]
+        return not bad, "暫存副本逐表比對完成" if not bad else "筆數不一致：" + "、".join(bad)
+    if item == "寄信模式":
+        from . import app_settings as AS
+        mode = AS.mail_settings(conn).mode
+        return mode == "live", {"dryrun": "只存預覽、不寄出（上線前需切到正式寄出並驗證）",
+                                "test": "只寄測試信箱（上線前需切到正式寄出）", "live": "正式寄出"}.get(mode, mode)
+    raise CaseError(f"沒有這個檢查項目：{item}")
+
+
+def run_health(conn, secret, actor: str, items=None) -> list[dict]:
+    """逐項執行並記錄耗時與結果；單項失敗不影響其他項目。結果保存到健檢歷史。"""
+    import time
+    from . import app_settings as AS
+    out = []
+    for item in items or HEALTH_ITEMS:
+        t = time.monotonic()
+        try:
+            ok, detail = _check_one(conn, item, secret, actor)
+        except Exception as e:  # noqa: BLE001 - 單項失敗照樣記錄原因
+            ok, detail = False, f"{type(e).__name__}: {str(e)[:150]}"
+        secs = round(time.monotonic() - t, 1)
+        record_check(conn, item, ok, f"{detail}（{secs} 秒）", actor)
+        out.append({"項目": item, "結果": "通過" if ok else "未通過", "原因": detail, "耗時（秒）": secs})
+    hist = json.loads(AS.get(conn, "health_runs", 0) or "[]")
+    hist.insert(0, {"時間": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "操作者": actor,
+                    "通過": sum(r["結果"] == "通過" for r in out), "項數": len(out),
+                    "未通過": "、".join(r["項目"] for r in out if r["結果"] != "通過")})
+    AS.put(conn, "health_runs", json.dumps(hist[:20], ensure_ascii=False), actor, 0)
+    conn.commit()
+    return out
+
+
+def health_history(conn) -> list[dict]:
+    from . import app_settings as AS
+    return json.loads(AS.get(conn, "health_runs", 0) or "[]")
+
+
+def health_pdf(rows: list[dict], title: str, tz: str = "Asia/Taipei") -> bytes:
+    """健檢報告 PDF：每列完整顯示（長文自動換行，不截斷）。"""
+    import io
+
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    from .documents import _pdf_font
+    font = _pdf_font()
+    h = ParagraphStyle("h", fontName=font, fontSize=13, leading=18)
+    c = ParagraphStyle("c", fontName=font, fontSize=8, leading=10)
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=28, rightMargin=28, topMargin=28, bottomMargin=28)
+    cols = list(rows[0].keys()) if rows else ["項目"]
+    data = [[Paragraph(str(k), c) for k in cols]] + [[Paragraph(str(r.get(k, "")), c) for k in cols] for r in rows]
+    t = Table(data, repeatRows=1)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                           ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8eef5"))]))
+    doc.build([Paragraph(f"{title}（{local_time(datetime.now(timezone.utc), tz)}）", h), t])
+    return buf.getvalue()
+
+
+# ---------- 時區（A3-09） ----------
+def local_time(ts, tz: str = "Asia/Taipei") -> str:
+    """UTC 時間（字串或 datetime）轉成公司時區顯示，保留時區標記。"""
+    from zoneinfo import ZoneInfo
+    if not ts:
+        return ""
+    if isinstance(ts, str):
+        s = ts.replace(" UTC", "").replace("T", " ")[:19]
+        try:
+            ts = datetime.strptime(s, "%Y-%m-%d %H:%M:%S" if len(s) > 16 else "%Y-%m-%d %H:%M")
+        except ValueError:
+            return ts
+        ts = ts.replace(tzinfo=timezone.utc)
+    z = ZoneInfo(tz)
+    label = {"Asia/Taipei": "台北"}.get(tz, tz)
+    return ts.astimezone(z).strftime("%Y-%m-%d %H:%M") + f"（{label}）"
+
+
+# ---------- 帳號生命週期（A3-05、A3-07） ----------
+LIFECYCLE = ("未邀請", "邀請未使用", "邀請已過期", "待開通", "已啟用", "停權", "離職", "免帳號")
+
+
+def lifecycle(row, now: Optional[datetime] = None, suspended: bool = False) -> str:
+    """把員工列換成一個清楚的帳號狀態。row 需含 active、account_status、username、invite_expires_at、invite_code_hash。"""
+    now = now or datetime.now(timezone.utc)
+    k = row.keys() if hasattr(row, "keys") else row
+    get = (lambda x: row[x] if x in k else None)
+    if not get("active"):
+        return "離職"
+    if get("no_account"):
+        return "免帳號"
+    st_ = get("account_status")
+    if st_ in ("active", "啟用"):
+        return "已啟用"
+    if st_ in ("pending", "待開通"):
+        return "待開通"
+    if suspended:
+        return "停權"
+    exp = get("invite_expires_at")
+    if exp:
+        try:
+            e = datetime.fromisoformat(str(exp).replace("Z", "+00:00"))
+            if e.tzinfo is None:
+                e = e.replace(tzinfo=timezone.utc)
+            return "邀請已過期" if e < now else "邀請未使用"
+        except ValueError:
+            return "邀請未使用"
+    return "未邀請"
+
+
+def lifecycle_summary(conn, tenant_id=None) -> list[dict]:
+    sql = ("SELECT s.*, t.name AS tn FROM staff s JOIN tenants t ON t.id=s.tenant_id"
+           + (" WHERE s.tenant_id=?" if tenant_id else "") + " ORDER BY t.id, s.name")
+    stopped = {(r["tenant_id"], r["actor_name"]) for r in conn.execute(
+        "SELECT e.tenant_id, json_extract(e.detail,'$.staff') AS actor_name FROM events e WHERE e.kind='停用帳號'")}
+    rows = conn.execute(sql, (tenant_id,) if tenant_id else ()).fetchall()
+    return [{"公司": r["tn"], "員工 ID": r["id"], "姓名": r["name"], "職務": r["role"],
+             "帳號狀態": lifecycle(r, suspended=(r["tenant_id"], r["name"]) in stopped and not r["account_status"]),
+             "帳號": r["username"] or ""} for r in rows]
+
+
+# ---------- 版本紀錄白話化（A3-12） ----------
+ROLE_HINTS = {"業務": ("業務", "跟進", "報價", "需求"), "業務主管": ("主管", "交辦", "核准", "團隊"),
+              "總經理": ("總經理", "經營", "預測", "決策"), "管理者": ("後台", "管理", "帳號", "健檢", "備份")}
+
+
+def plain_changelog(text: str, limit: int = 12) -> list[dict]:
+    """把 CHANGELOG.md 轉成「日期、時間、說明、影響角色」；程式檔名與提交編號另外收合，不放在說明裡。"""
+    import re
+    out, day = [], ""
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if ln.startswith("## "):
+            day = ln[3:].strip()
+            continue
+        m = re.match(r"- \*\*(\d\d:\d\d)\*\* — \*\*(.+?)\*\* — (.+?) \(`([0-9a-f]+)`\)", ln)
+        if not m or "update changelog" in m.group(2).lower():
+            continue
+        msg = re.sub(r"[（(][^）)]*[A-Za-z_]+\.(py|toml|yml|md)[^）)]*[）)]", "", m.group(2))
+        roles = [r for r, kws in ROLE_HINTS.items() if any(k in msg for k in kws)]
+        files = lines[i + 1].split("：", 1)[-1] if i + 1 < len(lines) and "異動檔案" in lines[i + 1] else ""
+        out.append({"日期": day, "時間": m.group(1), "說明": msg.strip(), "影響角色": "、".join(roles) or "全部",
+                    "提交": m.group(4), "檔案": files.replace("`", "")})
+        if len(out) >= limit:
+            break
+    return out

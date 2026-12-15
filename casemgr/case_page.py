@@ -447,18 +447,24 @@ def _test_flag(conn, tid, case, me):
     from .cases import CaseError
     if me["name"] != case["owner"] and me["role"] not in ("業務主管", "總經理"):
         return
-    auto = not case["is_test"] and DS.is_test(case)
-    if DS.is_test(case):
-        st.info("測試案件：不計入正式業績、預估成交與週報" + ("（客戶名稱為示範／測試開頭，自動判定）" if auto else ""),
+    cls = DS.class_of(case)
+    if DS.is_suspect(case):
+        st.warning("客戶名稱像測試資料，但尚未分類：目前仍計入正式業績與預估。請確認分類。", icon=":material/science:")
+    elif cls != "正式":
+        st.info(f"{cls}案件：不計入正式業績、預估成交與週報（切換「納入測試／示範資料」才會一併計入）",
                 icon=":material/science:")
-    if auto:
-        return
-    with st.popover("取消測試標記" if case["is_test"] else "標記為測試案件", icon=":material/science:"):
-        reason = st.text_input("原因" + ("（必填：取消後會計入正式業績）" if case["is_test"] else "（選填）"),
-                               key=f"tst_r_{case['id']}")
-        if st.button("確認", key=f"tst_b_{case['id']}", type="primary"):
+    with st.popover(f"資料分類：{cls}", icon=":material/science:"):     # 正式／展示／測試轉換入口（S5-01）
+        to = st.radio("改為", DS.CLASSES, index=DS.CLASSES.index(cls), horizontal=True, key=f"tst_c_{case['id']}")
+        reason = st.text_input("原因（必填，會留在稽核紀錄）", key=f"tst_r_{case['id']}")
+        if to != cls:
+            pv = DS.preview(conn, [case["id"]], to)
+            st.caption(f"影響：移出正式統計 {pv['移出正式統計']} 件、移入 {pv['移入正式統計']} 件，"
+                       f"報價金額 NT$ {pv['影響報價金額']:,}")
+        if st.button("確認分類", key=f"tst_b_{case['id']}", type="primary", disabled=to == cls):
             try:
-                DS.mark(conn, tid, case["id"], not case["is_test"], me["name"], me["role"], reason)
+                if me["role"] not in ("業務主管", "總經理") and me["name"] != case["owner"]:
+                    raise CaseError("只有負責業務或主管可以分類")
+                DS.classify(conn, [case["id"]], to, me["name"], reason, tenant_id=tid)
                 st.rerun()
             except CaseError as e:
                 st.error(str(e))

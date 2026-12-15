@@ -71,16 +71,16 @@ def make_quote(conn, tid, case_id, cost=50550, manual=None, qdate=date(2026, 10,
 def test_manager_only_approval(conn):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    assert approve_quote(conn, tid, qid, "主管B") == "已核准"
+    assert approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見") == "已核准"
 
 
 def test_gm_countersign_when_margin_below_15(conn):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid, manual=65000)  # 毛利約 13%
-    assert approve_quote(conn, tid, qid, "主管B") == "待加簽"
+    assert approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見") == "待加簽"
     with pytest.raises(C.CaseError):
-        approve_quote(conn, tid, qid, "主管B")  # 主管不能代替總經理
-    assert approve_quote(conn, tid, qid, "總經理B") == "已核准"
+        approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")  # 主管不能代替總經理
+    assert approve_quote(conn, tid, qid, "總經理B", note="例外核准：測試意見") == "已核准"
 
 
 def test_rejects_unknown_or_other_tenant_approver(conn):
@@ -88,7 +88,7 @@ def test_rejects_unknown_or_other_tenant_approver(conn):
     qid = make_quote(conn, tid, cid)
     for who in ("主管A", "業務B", "陳總（來信自稱）"):
         with pytest.raises(C.CaseError):
-            approve_quote(conn, tid, qid, who)
+            approve_quote(conn, tid, qid, who, note="例外核准：測試意見")
 
 
 def test_cannot_approve_own_quote(conn):
@@ -96,7 +96,7 @@ def test_cannot_approve_own_quote(conn):
     q = calculate_quote([("stage", "舞台搭設", 50550)], "0.12", "0.30", "0.18")
     qid = save_quote_version(conn, CFG, tid, cid, q, date(2026, 10, 9), "主管B")   # 主管自己建的報價
     with pytest.raises(C.CaseError, match="自己建立"):
-        approve_quote(conn, tid, qid, "主管B")
+        approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
 
 
 def test_reject_requires_reason_and_blocks_send(conn, mail):
@@ -112,7 +112,7 @@ def test_reject_requires_reason_and_blocks_send(conn, mail):
 def test_reprice_voids_approved_version(conn, mail):
     tid, cid = proposal_case(conn)
     q1 = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, q1, "主管B")
+    approve_quote(conn, tid, q1, "主管B", note="例外核准：測試意見")
     make_quote(conn, tid, cid, manual=79000)
     assert "報價狀態為「作廢」，不是已核准" in sendable_problems(conn, tid, q1)
     with pytest.raises(C.CaseError):
@@ -122,7 +122,7 @@ def test_reprice_voids_approved_version(conn, mail):
 def test_approver_role_revoked_blocks_send(conn, mail):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     conn.execute("UPDATE staff SET active=0 WHERE name='主管B'")
     with pytest.raises(C.CaseError, match="已不是在職"):
         send_quote(conn, CFG, mail, tid, qid, date(2026, 10, 10), "業務B")
@@ -149,7 +149,7 @@ def test_customer_docx_excludes_internal_numbers(conn):
 def test_send_quote_once_and_advance(conn, mail):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     r = send_quote(conn, CFG, mail, tid, qid, date(2026, 10, 10), "業務B")
     assert r["status"] == "已寄出"
     assert send_quote(conn, CFG, mail, tid, qid, date(2026, 10, 10), "業務B")["status"] == "已寄過"
@@ -177,7 +177,7 @@ def test_test_mode_redirects_to_test_address(conn, monkeypatch):
     settings = MailSettings(mode="test", host="smtp.test", test_to="qa@test.example", sender="noreply@test.example")
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     send_quote(conn, CFG, settings, tid, qid, date(2026, 10, 10), "業務B")
     assert sent["to"] == ["qa@test.example"] and sent["msg"]["X-Original-To"] == "a@qinghe.example"
 
@@ -196,7 +196,7 @@ def test_uncertain_result_blocks_blind_resend(conn, monkeypatch):
     settings = MailSettings(mode="test", host="smtp.test", test_to="qa@test.example", sender="noreply@test.example")
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     r = send_quote(conn, CFG, settings, tid, qid, date(2026, 10, 10), "業務B")
     assert r["status"] == "結果不明"
     with pytest.raises(C.CaseError, match="結果不明"):
@@ -208,7 +208,7 @@ def test_uncertain_result_blocks_blind_resend(conn, monkeypatch):
 def test_failed_send_can_retry(conn, mail, monkeypatch):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     import casemgr.mailer as M
     real = M._deliver
     monkeypatch.setattr(M, "_deliver", lambda *a: (_ for _ in ()).throw(ConnectionRefusedError()))
@@ -232,7 +232,7 @@ def test_dryrun_is_preview_only(conn, tmp_path, mail):
     preview = MailSettings(mode="dryrun", outbox_dir=str(tmp_path / "preview"))
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     r = send_quote(conn, CFG, preview, tid, qid, date(2026, 10, 10), "業務B")
     assert r["status"] == "未寄出（預覽）"
     assert len(list((tmp_path / "preview").glob("*.eml"))) == 1
@@ -276,7 +276,7 @@ def test_suspicious_mail_flagged(conn):
 def test_weekly_report_counts_and_dedup(conn, mail):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     send_quote(conn, CFG, mail, tid, qid, date(2026, 10, 9), "業務B")
     send_quote(conn, CFG, mail, tid, qid, date(2026, 10, 9), "業務B")  # 重試不加計
     t2, c2 = proposal_case(conn, company="拓岳建設", email_addr="b@tuoyue.example")
@@ -294,7 +294,7 @@ def test_weekly_report_counts_and_dedup(conn, mail):
 def test_quote_expiry_reminders(conn, mail):
     tid, cid = proposal_case(conn)
     qid = make_quote(conn, tid, cid, qdate=date(2026, 10, 7))  # 活動 7 天 → 10/14 到期，提前 2 天
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     send_quote(conn, CFG, mail, tid, qid, date(2026, 10, 7), "業務B")
     # 已寄出的報價使案件可推進，但提醒只看提案階段，因此維持在提案
     status = lambda d: [t["狀態"] for t in todo_items(conn, CFG, tid, d) if t["事件"] == "報價效期"]

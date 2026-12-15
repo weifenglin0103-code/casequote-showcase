@@ -354,7 +354,7 @@ def _account_list(conn) -> None:
         pending = [a for a in pending if a.get("tenant_code") == scope_code]
         active = [a for a in active if a.get("tenant_code") == scope_code]
     names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "維運",
-             "操作稽核", "管理者"]
+             "測試資料", "操作稽核", "管理者"]
     shown = AO.allowed_tabs(me, names)
     sel = _admin_nav(conn, shown)          # 左側導覽取代九個橫向分頁（A2 首頁提案）
     env_badge(conn)
@@ -379,6 +379,11 @@ def _account_list(conn) -> None:
     if "操作稽核" in tabs:
         with audit_tab:
             _audit_panel(conn)
+    if "測試資料" in tabs:       # 測試資料中心（A3-01）
+        with tabs["測試資料"]:
+            from .datascope_ui import panel
+            st.caption("正式／展示／測試分類。名稱像測試的案件先列為「疑似」，確認後才排除；每批可預覽、稽核與復原。")
+            panel(conn, _admin_actor()["name"], key="ad_ds", flash=_FLASH)
     if "邀請碼" in tabs:
         with invites:
             from .invite_ui import invite_panel
@@ -420,9 +425,9 @@ def _account_list(conn) -> None:
 
 ADMIN_GROUPS = (("平台總覽", ("總覽",)), ("組織管理", ("公司管理",)),
                 ("帳號與權限", ("邀請碼", "待開通", "已開通", "管理者")), ("服務監控", ("系統狀態",)),
-                ("資料與維運", ("維運",)), ("操作稽核", ("操作稽核",)))
+                ("資料與維運", ("維運", "測試資料")), ("操作稽核", ("操作稽核",)))
 ADMIN_ICONS = {"總覽": "dashboard", "公司管理": "apartment", "邀請碼": "key", "待開通": "person_add", "已開通": "group",
-               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "操作稽核": "fact_check"}
+               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "測試資料": "science", "操作稽核": "fact_check"}
 
 
 def admin_title() -> str:
@@ -477,6 +482,9 @@ def _account_card(conn, a) -> None:
         details.caption(f"員工 ID {a['staff_id']}｜帳號：{a['username']}{note}")
         with action.popover("編輯", width="stretch"):
             st.caption("姓名、職務、信箱在「公司管理 → 修改／停用」的人員名單修改；改名會保留同一個員工 ID，帳號與舊紀錄不會失效。")
+            st.button("前往此員工的公司資料（改名、職務、信箱）", key=f"goedit_{a['staff_id']}",       # A3-06
+                      on_click=lambda c=a.get("tenant_code"): st.session_state.update(admin_section="公司管理",
+                                                                                     admin_edit_code=c))
             tid = conn.execute("SELECT tenant_id FROM staff WHERE id=?", (a["staff_id"],)).fetchone()["tenant_id"]
             imp = AO.staff_impact(conn, tid, a["name"])
             st.caption(f"影響：進行中案件 {len(imp['進行中案件'])} 件、待核准報價 {imp['待核准報價']}、未結交辦 {imp['未結交辦']}"
@@ -533,9 +541,17 @@ def _admin_overview(conn) -> None:
     configured = {"Supabase": sb, "帳號同步": sb, "備份還原演練": sb, "Gemini": bool(secret("GEMINI_API_KEY"))}
     ov = AO.overview(conn, configured, secret("mailboxes") or {})
     sm = ov["狀態統計"]
-    st.caption(f"檢查時間：{ov['檢查時間']}｜服務與收信：正常 {sm['正常']}、設定不完整 {sm['設定不完整']}、"
+    st.caption(f"檢查時間：{AO.local_time(ov['檢查時間'])}｜服務與收信：正常 {sm['正常']}、設定不完整 {sm['設定不完整']}、"
                f"異常 {sm['異常']}、未檢查 {sm['未檢查']}｜未解除異常紀錄 {ov['未解除異常']} 件"
                "（只反映已記錄的異常，不代表其他服務正常）")
+    tot = next((r for r in ov["公司"] if r["公司"] == "合計"), {})
+    cards = [("公司", len([r for r in ov["公司"] if r["公司"] != "合計"]), "公司管理"),
+             ("在職員工", tot.get("在職", "—"), "已開通"), ("已開通帳號", tot.get("已開通", "—"), "已開通"),
+             ("案件", tot.get("案件", "—"), "測試資料"), ("未檢查服務", sm["未檢查"], "系統狀態"),
+             ("異常", sm["異常"] + ov["未解除異常"], "維運")]
+    for col, (label, val, page) in zip(st.columns(len(cards)), cards):     # 統計卡片可點入（A3-13）
+        col.button(f"{label}\n\n**{val}**", key=f"ovc_{label}", width="stretch",
+                   on_click=lambda p_=page: st.session_state.update(admin_section=p_))
     todo = AO.todo_summary(ov)
     st.markdown("**需要處理**")
     if todo:
@@ -558,12 +574,44 @@ def _admin_overview(conn) -> None:
     st.markdown("**服務狀態**（依最近一次實際檢查與設定，不從按鈕存在推論）")
     st.dataframe(pd.DataFrame([{"服務": k, **v} for k, v in ov["服務"].items()]), hide_index=True, width="stretch")
     env = environment(conn)
-    with st.expander("上線健檢（未執行的項目標為「未檢查」，不算通過）"):
+    with st.expander("上線健檢（未執行的項目標為「未檢查」，不算通過）", expanded=True):
+        me = _admin_actor()
+        if st.button("一鍵健檢（非破壞性：不寄信、不改帳號資料、不還原正式資料）", key="hc_all", type="primary"):
+            with st.spinner("逐項檢查中…"):
+                st.session_state["hc_last"] = AO.run_health(conn, secret, me["name"])
+            st.rerun()
+        if st.session_state.get("hc_last"):        # 單項耗時、原因與重試（A3-03）
+            last = st.session_state["hc_last"]
+            st.markdown("**本次健檢**")
+            for i, r in enumerate(last):
+                a, b = st.columns([6, 1], vertical_alignment="center")
+                (a.success if r["結果"] == "通過" else a.error)(f"{r['項目']}：{r['結果']}｜{r['原因']}｜{r['耗時（秒）']} 秒")
+                if r["結果"] != "通過" and b.button("重試", key=f"hc_re_{i}"):
+                    one = AO.run_health(conn, secret, me["name"], [r["項目"]])[0]
+                    last[i] = one
+                    st.session_state["hc_last"] = last
+                    st.rerun()
         rows = AO.launch_checklist(conn, ov, AS2.mail_settings(conn).mode, env["環境"],
                                    bool(secret("CASEMGR_ADMIN_PASSWORD_HASH")))
+        for r in rows:
+            r["最後檢查"] = AO.local_time(r["最後檢查"]) if r["最後檢查"] else ""
         n_ok = sum(r["結果"] == "通過" for r in rows)
-        st.caption(f"通過 {n_ok}／{len(rows)} 項")
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        n_un = sum(r["結果"] == "未檢查" for r in rows)
+        st.progress(n_ok / len(rows), text=f"通過 {n_ok}／{len(rows)} 項｜未通過 {len(rows) - n_ok - n_un}｜未檢查 {n_un}")  # A3-14
+        st.table(pd.DataFrame(rows).set_index("項目"))      # st.table 會自動換行，不截斷（A3-04）
+        st.download_button("下載健檢報告 PDF", AO.health_pdf(rows, f"{admin_title()} 上線健檢"), "上線健檢.pdf",
+                           "application/pdf", key="hc_pdf")
+        hist = AO.health_history(conn)
+        if hist:
+            st.markdown("**歷次健檢**")
+            st.dataframe(pd.DataFrame(hist), hide_index=True, width="stretch")
+    with st.expander("帳號生命週期（未邀請、邀請未使用、已過期、待開通、已啟用、停權、離職）"):   # A3-05
+        lc = AO.lifecycle_summary(conn)
+        cnt: dict = {}
+        for r in lc:
+            cnt[r["帳號狀態"]] = cnt.get(r["帳號狀態"], 0) + 1
+        st.caption("｜".join(f"{k} {v}" for k, v in cnt.items()))
+        st.dataframe(pd.DataFrame(lc), hide_index=True, width="stretch")
     st.caption(f"示範工具 {'開啟' if str(secret('DEMO_TOOLS') or 'true').lower() != 'false' else '關閉'}")
 
 
@@ -657,8 +705,13 @@ def _ops_panel(conn) -> None:
     from pathlib import Path
     cl = Path(__file__).resolve().parent.parent / "CHANGELOG.md"
     if cl.exists():
-        st.caption("最近的更新（完整紀錄見 CHANGELOG.md；回復版本請在 GitHub 還原對應 commit 後重新部署）")
-        st.code("\n".join(cl.read_text(encoding="utf-8").splitlines()[:25]), language="markdown")
+        st.caption("最近的更新（白話說明與影響角色；回復版本請在 GitHub 還原對應提交後重新部署）")
+        log = AO.plain_changelog(cl.read_text(encoding="utf-8"))
+        for r in log:
+            st.markdown(f"**{r['日期']} {r['時間']}**　:gray[影響：{r['影響角色']}]  \n{safe_text(r['說明'])}")
+        with st.expander("技術細節（提交編號與異動檔案）"):
+            st.dataframe(pd.DataFrame([{k: r[k] for k in ("日期", "時間", "提交", "檔案")} for r in log]),
+                         hide_index=True, width="stretch")
     rep = AO.ops_report(conn)
     st.download_button("下載維運報告（JSON）", json.dumps(rep, ensure_ascii=False, indent=2, default=str),
                        "維運報告.json", "application/json")
@@ -987,6 +1040,13 @@ def _mail_admin(conn, secret) -> None:
     """寄信模式（全系統）與各公司收信信箱。帳密仍放 Secrets，這裡只調開關與參數。"""
     from . import app_settings as AS
     from .mail_fetch import mask_address
+    with st.expander("信箱設定步驟（收信缺設定時看這裡）", icon=":material/help:"):     # A3-08
+        st.markdown("""1. **選服務商**：Gmail／Google Workspace 用 imap.gmail.com、Outlook 用 outlook.office365.com。
+2. **安全授權**：開啟兩步驟驗證後建立「應用程式密碼」，不要用登入密碼；只給收信需要的信箱。
+3. **寫進 Secrets**：在 Streamlit 的 Secrets 加上該公司代碼的 `[mailboxes.<代碼>]`，填 host、user、password（本頁不會顯示密碼）。
+4. **測試**：回到下方公司區塊按「測試收信連線」，成功會記錄「最後成功」時間。
+5. **撤銷**：到信箱服務商刪除應用程式密碼，再從 Secrets 移除該段設定；之後狀態會顯示「設定不完整」。""")
+        st.caption("帳號只顯示遮罩（例如 s***@example.com），密碼一律不顯示。")
     st.markdown("**寄信模式**")
     cur = AS.mail_settings(conn).mode
     who = AS.updated(conn, "mail_mode")
@@ -1210,6 +1270,10 @@ def _edit_tenant(conn, cfg, industries, counts) -> None:
     from .config import load_config
 
     names = {t["code"]: f"{t['name']}（{t['code']}）" for t in cfg.tenants}
+    _want = st.session_state.pop("admin_edit_code", None)
+    if _want in names:
+        st.session_state["edit_tenant_code"] = _want
+        st.info("請在下方人員名單修改這位員工；改姓名會保留員工 ID 與帳號。", icon=":material/badge:")
     code = st.selectbox("選擇公司", list(names), format_func=names.__getitem__, key="edit_tenant_code")
     t = next(x for x in cfg.tenants if x["code"] == code)
     n_cases = counts.get(code, 0)

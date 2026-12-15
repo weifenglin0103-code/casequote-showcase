@@ -43,15 +43,15 @@ def quote(conn, company="青禾基金會", by="業務B", manual=None):
 def test_cannot_approve_own_quote(conn):
     tid, qid = quote(conn, by="主管B")
     with pytest.raises(C.CaseError, match="自己"):
-        approve_quote(conn, tid, qid, "主管B")
+        approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     assert conn.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
 
 
 def test_stale_status_does_not_double_approve(conn):
     tid, qid = quote(conn)
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     with pytest.raises(C.CaseError):
-        approve_quote(conn, tid, qid, "主管B")       # 已核准，不可再簽
+        approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")       # 已核准，不可再簽
     assert conn.execute("SELECT COUNT(*) FROM approvals WHERE quote_id=?", (qid,)).fetchone()[0] == 1
 
 
@@ -61,7 +61,7 @@ def test_pending_for_lists_by_role_and_excludes_own(conn):
     _, q3 = quote(conn, company="丙公司", by="主管B")       # 主管自己建立
     assert {p["id"] for p in pending_for(conn, tid, "主管B")} == {q1, q2}
     assert [p["id"] for p in pending_for(conn, tid, "總經理B")] == [q3]   # 主管自建，第一關由總經理核准
-    approve_quote(conn, tid, q2, "主管B")
+    approve_quote(conn, tid, q2, "主管B", note="例外核准：測試意見")
     assert [p["id"] for p in pending_for(conn, tid, "總經理B")] == [q2, q3]
     assert pending_for(conn, tid, "業務B") == []
     assert pending_for(conn, tid, "不存在的人") == []
@@ -73,6 +73,6 @@ def test_manager_created_quote_is_signed_off_by_gm_from_pending_list(conn):
     for _ in range(2):                                       # 兩關都應出現在總經理的待簽清單
         assert [p["id"] for p in pending_for(conn, tid, "總經理B")] == [qid]
         assert pending_for(conn, tid, "主管B") == []
-        status = approve_quote(conn, tid, qid, "總經理B")
+        status = approve_quote(conn, tid, qid, "總經理B", note="例外核准：測試意見")
     assert status == "已核准"
     assert pending_for(conn, tid, "總經理B") == []

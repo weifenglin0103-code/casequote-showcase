@@ -298,7 +298,11 @@ with st.sidebar:
     if DEMO_DATE:
         st.warning(f"展示模擬日期：{WORK_TODAY:%Y-%m-%d}　\n實際今天 {WD.real_today():%Y-%m-%d}", icon=":material/event:")
     from casemgr import datascope as _DS
-    _ntest = _DS.counts(conn, TID)["測試案件"]
+    _dc = _DS.counts(conn, TID)
+    _ntest = _dc["測試案件"]
+    if _dc["疑似未分類"] and me["role"] in ("業務主管", "總經理"):
+        st.warning(f"疑似測試、尚未分類 {_dc['疑似未分類']} 件（仍計入正式統計），可在「管理中心」確認",
+                   icon=":material/science:")
     _DS.set_including(st.toggle(f"納入測試／示範資料（{_ntest} 件）", key="include_test_data", value=False,
                                 disabled=not _ntest,
                                 help="預設只算正式案件。打開後業績、預估成交與週報會一併計入測試／示範案件，"
@@ -823,7 +827,13 @@ elif page == "需求確認與補件":
     st.subheader("補件信預覽")
     letter = C.render_followup_letter(conn, CFG, TID, case["id"])
     if not letter["items"]:
-        st.success("必填資料都已取得，請完成確認後推進到提案。")
+        _nb = C.needs_breakdown(conn, CFG, TID, case["id"])
+        if _nb["待確認"]:
+            st.success("必填資料都已取得，請確認建議值後推進到提案。")
+        elif case["stage"] in ("新進", "需求確認", "可行性評估"):
+            st.success("必填資料都已確認，可以推進到提案。")
+        else:      # 已過需求階段：只顯示現行步驟（S5-02）
+            st.success(f"需求已完成，目前在「{case['stage']}」階段：下一步請到報價或核准與寄送處理。")
     elif letter["phone_todo"]:
         st.warning("沒有登記信箱，不可寄信。請改走電話待辦：" + "、".join(i["label"] for i in letter["items"]))
     else:
@@ -1070,6 +1080,20 @@ elif page == "報價試算":
         st.session_state[seed_key + "_from"] = f"已恢復 {_draft['_saved_at'][:16]} UTC 自動保存的草稿"
     if st.session_state.get(seed_key + "_from"):
         st.info(st.session_state[seed_key + "_from"], icon=":material/history:")
+    _vers0 = QT.versions(conn, TID, case["id"])
+    if _vers0:      # 標明目前是草稿、最新版本在哪（S5-06）
+        _lv = max(_vers0, key=lambda q_: q_["version"])
+        st.caption(f":material/edit_note: 下方是**{'草稿（' + st.session_state[seed_key + '_from'] + '）' if st.session_state.get(seed_key + '_from') else '新的空白試算'}**，"
+                   f"不是已存的報價。最新版本 v{_lv['version']}：{_lv['status']}、未稅 {_lv['price_ex_tax']:,}。")
+        _c1, _c2 = st.columns(2)
+        if _c1.button(f"載入最新版 v{_lv['version']} 為新草稿", key=f"qt_latest_{case['id']}"):
+            _b = QT.copy_base(conn, TID, _lv["id"])
+            _load_base({**_b, "_quote_id": _lv["id"], "manual": _b["price_ex_tax"]}, f"複製自 v{_b['from_version']}")
+            st.rerun()
+        if _c2.button("改用空白試算", key=f"qt_blank_{case['id']}"):
+            for _k in (seed_key, seed_key + "_from", f"manual_{case['id']}"):
+                st.session_state.pop(_k, None)
+            st.rerun()
     with st.expander("從舊版或範本開始"):
         _vers = QT.versions(conn, TID, case["id"])
         _tpls = QT.templates(conn, TID)
@@ -1340,7 +1364,14 @@ elif page == "核准與寄送":
                 else:
                     _decs = ["核准", "附條件核准", "退回", "拒絕"] + (["升級總經理"] if stage == "業務主管" and need == "業務主管" else [])
                     dec = st.radio("決定", _decs, horizontal=True, key=f"ad{q['id']}")
-                    note = st.text_input("理由（退回、拒絕、升級必填）", key=f"an{q['id']}", **keep(f"an{q['id']}"))
+                    from casemgr.quotes import exception_reasons as _exr
+                    _exc = _exr(q)
+                    if _exc:      # 例外核准摘要（M5-07、G5-02）
+                        st.warning("例外報價，核准需寫意見：" + "；".join(_exc)
+                                   + (f"｜送審理由：{safe_text(q['submit_note'])}" if q["submit_note"] else "｜送審理由：未填"),
+                                   icon=":material/report:")
+                    note = st.text_input("意見（例外報價的核准、退回、拒絕、升級必填）" if _exc else "理由（退回、拒絕、升級必填）",
+                                         key=f"an{q['id']}", **keep(f"an{q['id']}"))
                     conds, flag = [], []
                     if dec == "附條件核准":
                         conds = st.text_area("條件（一行一項；全部完成前不可寄送）", key=f"ac{q['id']}").splitlines()

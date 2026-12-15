@@ -102,6 +102,10 @@ def summary_bar(sm: dict, key: str, current: str | None = None):
                       type="primary" if current == b else "secondary", on_click=open_filter, args=(b,),
                       help="寄出後等待客戶回覆中的事項，可能跨越各期限分類，另外計算" if b == T.WAITING else
                       f"點開查看「{BUCKET_LABEL[b]}」的待辦")
+    tot = sum(sm.get(b, 0) for b in ("逾期", "今日", "未來3天", "無期限"))
+    if tot and sm.get("無期限"):      # 無期限比例與統計範圍（M5-04）
+        st.caption(f"以上是待辦「筆數」（共 {tot} 筆，不含等待回覆）；未設期限 {sm['無期限']}／{tot}＝"
+                   f"{sm['無期限'] / tot:.1%}，可在待辦頁篩「無期限」後批次設定期限。決策清單以「事項／案件」計，數字不同屬正常。")
 
 
 def due_text(t: dict) -> str:
@@ -165,10 +169,18 @@ def priority_list(conn, tid: int, actor: str, groups: list[dict], today: date, k
                 b = t["分類"]
                 st.markdown(f":{TONE[b]}-badge[{BUCKET_LABEL[b]}] **{t['事件']}**　{safe_text(t['原因'])}  \n"
                             f":gray[期限 {due_text(t)}｜下一步：{safe_text(t['下一步'])}]")
+            if show_primary and len(g["items"]) > 1:    # 說明為什麼主按鈕先做這件（S5-03）
+                st.caption(f":material/help: 先「{p['處理']}」：「{p['事件']}」期限最早、影響最大；其他事項可用下方按鈕處理。")
             if can_act:
                 a1, a2, a3 = st.columns(3)
-                a1.button("立即處理", key=f"{key}_now_{g['case_id']}", width="stretch", on_click=open_todo,
-                          args=(p, page, flt))
+                other = next((t for t in g["items"] if t["事件"] != p["事件"]), None)
+                if other is not None:      # 第二件事用具體名稱，不再出現與主按鈕重複的「立即處理」
+                    o = for_viewer(conn, tid, actor, other)
+                    a1.button(f"{o['處理']}（{o['事件']}）", key=f"{key}_now_{g['case_id']}", width="stretch",
+                              on_click=open_todo, args=(o, page, flt))
+                elif not show_primary:
+                    a1.button(p["處理"], key=f"{key}_now_{g['case_id']}", width="stretch", on_click=open_todo,
+                              args=(p, page, flt))
                 with a2.popover("稍後提醒", width="stretch"):
                     until = st.date_input("到這天再提醒", value=today + timedelta(days=1), min_value=today + timedelta(days=1),
                                           key=f"{key}_sz_{g['case_id']}")
@@ -345,6 +357,10 @@ def performance(conn, cfg, tid: int, owner: str | None, today: date, key: str):
     fs = M.forecast_state(M.expected_won(conn, cfg, tid, today, owner))
     cols[1].metric("預估成交金額", fs["顯示"], fs["涵蓋"], delta_color="off",
                    help=P.DEFINITIONS["預估成交金額"] + "；沒有報價的案件列為無法估算，不當作 0 元", border=True)
+    with st.expander(f"預估案件：全部 {fs['總件數']}、可估 {fs['可估']}、不可估 {fs['不可估']}"):    # S5-04
+        st.caption(fs["公式"])
+        if fs["逐案"]:
+            st.dataframe(pd.DataFrame(fs["逐案"]), width="stretch", hide_index=True)
     cols[2].metric("成交率", "—" if r["成交率"] is None else f"{r['成交率']}%", f"結案 {r['結案件數']} 件",
                    delta_color="off", help=P.DEFINITIONS["成交率"], border=True)
     cols[3].metric("平均成交天數", "—" if r["平均成交天數"] is None else f"{r['平均成交天數']} 天",

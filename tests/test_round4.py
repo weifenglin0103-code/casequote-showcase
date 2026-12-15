@@ -53,9 +53,9 @@ def quote(conn, tid, cid, amount=50000):
 
 
 def approve_all(conn, tid, qid):
-    approve_quote(conn, tid, qid, "主管B")
+    approve_quote(conn, tid, qid, "主管B", note="例外核准：測試意見")
     if conn.execute("SELECT status FROM quotes WHERE id=?", (qid,)).fetchone()[0] == "待加簽":
-        approve_quote(conn, tid, qid, "總經理B")
+        approve_quote(conn, tid, qid, "總經理B", note="例外核准：測試意見")
 
 
 # ---------- 測試資料與正式業績分開（S4-04、M4-04、G4-01） ----------
@@ -68,7 +68,7 @@ def test_test_case_excluded_from_forecast_by_default(conn):
     DS.mark(conn, tid, test, True, "業務B", "業務")
     ids = {r["case_id"] for r in M.expected_won(conn, CFG, tid, TODAY)["明細"]}
     assert real in ids and test not in ids
-    assert "已排除測試／示範案件 1 件" == M.overview(conn, CFG, tid, TODAY)["資料範圍"]
+    assert M.overview(conn, CFG, tid, TODAY)["資料範圍"].startswith("已排除測試／示範案件 1 件、報價 NT$")   # 列出排除金額（G5-01）
     assert all(p["客戶"] != "試用客戶" for p in P.personal(conn, CFG, tid, "業務B", TODAY)["明細"]["進行中"])
     with DS.include_test():
         ids = {r["case_id"] for r in M.expected_won(conn, CFG, tid, TODAY)["明細"]}

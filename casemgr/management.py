@@ -174,13 +174,18 @@ def expected_won(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = 
     for c in conn.execute(sql, args):
         amt = case_amount(conn, c["id"])
         if not amt:
+            dq = conn.execute("SELECT status FROM quotes WHERE case_id=? AND status!='作廢' ORDER BY version DESC LIMIT 1",
+                              (c["id"],)).fetchone()
+            why = (f"最新報價為「{dq['status']}」，尚未核准" if dq else
+                   "尚無報價（還在需求或提案前階段）")
             unknown.append({"case_id": c["id"], "案號": c["case_no"], "客戶": c["company_name"], "階段": c["stage"],
-                            "原因": "尚無報價，無法估算"})
+                            "原因": why, "預計成交日": c["expected_close_on"] or ""})
             continue
         sc = score_case(conn, cfg, tenant_id, c["id"], as_of, todos)
         rows.append({"case_id": c["id"], "案號": c["case_no"], "客戶": c["company_name"], "階段": c["stage"],
                      "含稅": amt, "金額依據": amount_basis(conn, c["id"]), "成交機率": sc["score"],
-                     "預估": round(amt * sc["score"] / 100), "依據": "；".join(sc["factors"])})
+                     "預估": round(amt * sc["score"] / 100), "依據": "；".join(sc["factors"]),
+                     "預計成交日": c["expected_close_on"] or ""})
     return {"合計": sum(r["預估"] for r in rows), "明細": sorted(rows, key=lambda r: -r["預估"]), "無法估算": unknown,
             "規則": "金額 × 成交機率（規則估算，非統計預測）；資料日期 " + as_of.isoformat()}
 
@@ -194,8 +199,18 @@ def forecast_state(exp: dict) -> dict:
         text, state = "無法估算", "無法估算"
     else:
         text, state = f"NT$ {exp['合計']:,}", "部分可估" if n_est < n_all else "可估"
-    return {"顯示": text, "狀態": state, "可估": n_est, "總件數": n_all,
-            "涵蓋": f"可估 {n_est}／{n_all} 件" + (f"（{round(n_est / n_all * 100)}%）" if n_all else "")}
+    n_period = sum(1 for r in exp["明細"] if r.get("預計成交日"))
+    pct = lambda a, b: f"{round(a / b * 100)}%" if b else "—"  # noqa: E731
+    return {"顯示": text, "狀態": state, "可估": n_est, "不可估": n_all - n_est, "總件數": n_all,
+            "涵蓋": f"可估 {n_est}／{n_all} 件" + (f"（{round(n_est / n_all * 100)}%）" if n_all else ""),
+            # 指標名稱與公式（G5-04）
+            "可估算金額占比": pct(n_est, n_all), "可納入期間預測占比": pct(n_period, n_all),
+            "公式": "可估算金額占比＝有核准報價的進行中案件 ÷ 全部進行中案件；"
+                    "可納入期間預測占比＝同時有核准報價與預計成交日的案件 ÷ 全部進行中案件",
+            "逐案": ([{"案號": r["案號"], "客戶": r["客戶"], "可估": "是", "缺漏": "" if r.get("預計成交日") else "缺預計成交日"}
+                    for r in exp["明細"]]
+                   + [{"案號": r["案號"], "客戶": r["客戶"], "可估": "否",
+                       "缺漏": r["原因"] + ("" if r.get("預計成交日") else "；缺預計成交日")} for r in exp["無法估算"]])}
 
 
 def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None) -> dict:
@@ -563,7 +578,15 @@ def risk_amount(items: list[dict]) -> dict:
     for amt, why in per.values():
         basis[why] = basis.get(why, 0) + amt
     raw = sum(d.get("金額") or 0 for d in items if d.get("case_id"))
-    return {"去重金額": sum(a for a, _ in per.values()), "未去重加總": raw, "案件數": len(per), "依據": basis}
+    # 依金額性質拆分（G5-03）：商機預算、核准／已寄報價、履約、應收、其他影響；沒有金額的列為「尚未評估」（G5-06）
+    nature: dict = {"商機預算": 0, "核准或已寄報價": 0, "交辦登記影響": 0, "其他": 0}
+    for amt, why in per.values():
+        key = ("商機預算" if "預算" in why else "核准或已寄報價" if "報價" in why else
+               "交辦登記影響" if "影響" in why else "其他")
+        nature[key] += amt
+    unassessed = len({d["case_id"] for d in items if d.get("case_id") and not d.get("金額")} - set(per))
+    return {"去重金額": sum(a for a, _ in per.values()), "未去重加總": raw, "案件數": len(per), "依據": basis,
+            "性質": {k: v for k, v in nature.items() if v}, "尚未評估": unassessed}
 
 
 # ---------- 經營預測與成效（G4-10、G4-11、G4-12、G4-15） ----------
@@ -633,7 +656,9 @@ def assignment_effect(conn, tenant_id: int, as_of: date, days: int = 90) -> dict
         p["已結案"] += r["status"] == "已結案"
         p["進行中"] += r["status"] == "進行中"
         p["逾期"] += r in late
-    return {"期間": f"近 {days} 天", "交辦數": n, "完成率%": round(len(closed) / n * 100) if n else None,
+    state = ("近 {} 天沒有交辦".format(days) if not n else
+             f"{n} 件都還在進行中，尚無完成資料" if not closed and not late else "可計算")     # 空白狀態（G5-09）
+    return {"期間": f"近 {days} 天", "交辦數": n, "狀態": state, "完成率%": round(len(closed) / n * 100) if n else None,
             "逾期率%": round(len(late) / n * 100) if n else None,
             "平均回報天數": round(sum(rep) / len(rep), 1) if rep else None, "負責人": list(per.values())}
 

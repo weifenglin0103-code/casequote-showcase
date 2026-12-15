@@ -108,6 +108,27 @@ def pending_role(conn, quote) -> Optional[str]:
     return None
 
 
+def exception_reasons(q) -> list[str]:
+    """例外報價（G5-02、M5-07）：低於公司標準毛利、低於底價、預算差距過大；核准時每位核准人都要寫意見。"""
+    out = []
+    sug, price, floor = int(q["suggested_ex_tax"]), int(q["price_ex_tax"]), int(q["floor_ex_tax"])
+    if sug and price < sug:
+        out.append(f"低於公司標準毛利：較建議價折讓 {(sug - price) / sug:.1%}（差 {sug - price:,} 元）")
+    if price < floor:
+        out.append(f"低於底價 {floor - price:,} 元")
+    keys = q.keys() if hasattr(q, "keys") else ()
+    reasons = (q["approval_reasons"] if "approval_reasons" in keys else None) or ""
+    if "預算" in reasons:
+        try:
+            for r in json.loads(reasons):
+                txt = r if isinstance(r, str) else " ".join(str(v) for v in (r.values() if isinstance(r, dict) else r))
+                if "預算" in txt:
+                    out.append(txt[:80])
+        except (ValueError, TypeError):
+            out.append("預算差距過大")
+    return out
+
+
 def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: str = "核准", note: str = "",
                   items: Optional[list[str]] = None, conditions: Optional[list[str]] = None,
                   expected_version: Optional[int] = None) -> str:
@@ -131,6 +152,9 @@ def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: 
         raise CaseError("決定只能是核准、附條件核准、退回、拒絕或升級總經理")
     if decision in ("退回", "拒絕", "升級總經理") and not note.strip():
         raise CaseError(f"{decision}需填寫原因")
+    exc = exception_reasons(q)
+    if decision in ("核准", "附條件核准") and exc and not note.strip():
+        raise CaseError("這是例外報價（" + "；".join(exc) + "），核准時請寫下你的核准意見與後續改善措施")
     conds = [c.strip() for c in (conditions or []) if c and c.strip()]
     if decision == "附條件核准" and not conds:
         raise CaseError("附條件核准需列出條件")
