@@ -163,6 +163,8 @@ def approve_account(conn: sqlite3.Connection, staff_id: int, username: str, acto
     row = _account(conn, staff_id)
     if not row["active"]:
         raise CaseError("此人員已不在人員名單上，不能開通")
+    from .platform_policy import check_seat
+    check_seat(conn, row["tenant_id"])          # 超過授權席次不能開通（A5-04）
     cur = conn.execute("UPDATE staff SET account_status=? WHERE id=? AND username=? AND account_status=?",
                        (ACTIVE, staff_id, normalize_username(username), PENDING))
     if cur.rowcount != 1:
@@ -217,6 +219,9 @@ def authenticate(conn: sqlite3.Connection, username: str, password: str) -> dict
     if row["account_status"] != ACTIVE:
         conn.commit()
         raise CaseError(NOT_APPROVED)
+    conn.commit()
+    from .platform_policy import check_service
+    check_service(conn, row["tenant_id"])       # 服務暫停或到期時不能登入，資料保留（A5-17）
     log_event(conn, row["tenant_id"], None, "登入成功", row["name"])
     conn.commit()
     return _session_user(row)
@@ -229,6 +234,9 @@ def current_user(conn: sqlite3.Connection, session_user: Optional[dict]) -> Opti
     row = conn.execute("SELECT * FROM staff WHERE id=? AND active=1 AND account_status=?",
                        (session_user.get("id"), ACTIVE)).fetchone()
     if row is None or row["password_hash"] != session_user.get("stamp"):
+        return None
+    from .platform_policy import plan
+    if plan(conn, row["tenant_id"])["狀態"] != "服務中":
         return None
     return _session_user(row)
 

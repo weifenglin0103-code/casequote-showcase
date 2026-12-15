@@ -33,7 +33,7 @@ SCOPES = {
 TABS_BY_SCOPE = {
     "平台": None,   # None＝全部
     "公司": ("總覽", "邀請碼", "待開通", "已開通", "公司管理"),
-    "維運": ("總覽", "系統狀態", "維運", "操作稽核"),
+    "維運": ("總覽", "系統狀態", "維運", "技術支援", "操作稽核"),     # 維運不能調整方案，也不能自行授予企業存取（A5-16）
     "稽核": ("總覽", "操作稽核", "維運"),
 }
 
@@ -341,6 +341,7 @@ def mailbox_state(conn, tenant_id: int, code: str, mailboxes=None) -> dict:
 
 
 def overview(conn, configured: Optional[dict] = None, mailboxes=None) -> dict:
+    from . import platform_policy as PP
     tenants = [dict(r) for r in conn.execute("SELECT id, code, name FROM tenants ORDER BY id")]
     rows = []
     for t in tenants:
@@ -349,11 +350,12 @@ def overview(conn, configured: Optional[dict] = None, mailboxes=None) -> dict:
         # 平台首頁只保留帳號席次與服務狀態，不顯示各企業案件量或交辦（A5-06）
         rows.append({"公司": f"{t['name']}（{t['code']}）",
                      "在職": ac["在職"], "已開通": ac["已開通"], "待開通": ac["待開通"],
+                     "席次": PP.seats(conn, tid)["說明"], "服務": PP.plan(conn, tid)["狀態"],
                      "收信": mailbox_state(conn, tid, t["code"], mailboxes)["狀態"],
                      "週報同步": "是" if t["code"] in sheets_codes(conn) else "否"})
     if rows:
         rows.append({"公司": "合計", **{k: sum(r[k] for r in rows) for k in ("在職", "已開通", "待開通")},
-                     "收信": "—", "週報同步": "—"})
+                     "席次": "—", "服務": "—", "收信": "—", "週報同步": "—"})
     services = service_states(conn, configured)
     states = [v["狀態"] for v in services.values()] + [r["收信"] for r in rows if r["公司"] != "合計"]
     summary = {k: states.count(k) for k in SERVICE_STATES}
@@ -483,6 +485,28 @@ AUDIT_GROUPS = {
               "解除系統異常"),
     "資料變更": ("建立交辦", "總經理介入", "折讓", "取消", "入帳", "退款", "更新預算狀態", "催辦"),
 }
+
+
+def platform_audit(conn, kind: str = "", actor: str = "", days: int = 30, page: int = 1,
+                   per_page: int = 200) -> dict:
+    """平台稽核（A5-19）：只查平台自己的管理操作（admin_events），企業內部日誌留在各企業。
+    分頁查詢，沒有 500 筆上限；回傳總筆數、頁數與本頁資料。"""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    where, args = " WHERE at >= ?", [since]
+    if kind:
+        where += " AND kind=?"
+        args.append(kind)
+    if actor:
+        where += " AND actor LIKE ?"
+        args.append(f"%{actor}%")
+    total = conn.execute("SELECT COUNT(*) FROM admin_events" + where, args).fetchone()[0]
+    pages = max(1, -(-total // per_page))
+    page = min(max(1, page), pages)
+    rows = [dict(r) for r in conn.execute(
+        "SELECT at AS 時間, actor AS 操作者, kind AS 動作, detail AS 內容 FROM admin_events" + where
+        + " ORDER BY id DESC LIMIT ? OFFSET ?", args + [per_page, (page - 1) * per_page])]
+    kinds = [r[0] for r in conn.execute("SELECT DISTINCT kind FROM admin_events ORDER BY kind")]
+    return {"總筆數": total, "頁數": pages, "頁": page, "資料": rows, "動作": kinds}
 
 
 def audit(conn, group: str = "", tenant_id: Optional[int] = None, actor: str = "", days: int = 30,

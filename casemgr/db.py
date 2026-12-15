@@ -519,6 +519,58 @@ CREATE TABLE IF NOT EXISTS events (
     at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- 登入嘗試（含不存在的帳號），用來做連續輸錯鎖定
+-- 服務方案與席次（平台管理；A5-17）
+CREATE TABLE IF NOT EXISTS service_plans (
+    tenant_id INTEGER PRIMARY KEY REFERENCES tenants(id),
+    plan TEXT NOT NULL DEFAULT '試用',
+    seat_limit INTEGER,
+    status TEXT NOT NULL DEFAULT '服務中',
+    expires_on TEXT,
+    reason TEXT,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 企業核准的臨時技術支援（A5-07）與支援存取紀錄（A5-08，不含營運內容）
+CREATE TABLE IF NOT EXISTS support_grants (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    supporter TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    data_scope TEXT NOT NULL,
+    actions TEXT NOT NULL DEFAULT '唯讀',
+    approved_by TEXT NOT NULL,
+    approver_role TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    revoked_by TEXT
+);
+CREATE TABLE IF NOT EXISTS support_log (
+    id INTEGER PRIMARY KEY,
+    grant_id INTEGER REFERENCES support_grants(id),
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    result TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 頁面耗時（A5-18）：只有頁面名稱、毫秒與版本
+CREATE TABLE IF NOT EXISTS perf_samples (
+    id INTEGER PRIMARY KEY,
+    page TEXT NOT NULL,
+    ms INTEGER NOT NULL,
+    version TEXT,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 使用者個人設定（工作台版面、篩選、儀表板配置；S7-11、M7-17、G7-11）
+CREATE TABLE IF NOT EXISTS user_prefs (
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    user_name TEXT NOT NULL,
+    key TEXT NOT NULL,
+    value TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (tenant_id, user_name, key)
+);
 CREATE TABLE IF NOT EXISTS login_attempts (
     id INTEGER PRIMARY KEY,
     username TEXT NOT NULL,

@@ -895,11 +895,55 @@ def weekly_page(conn, cfg, tid, me, today, gemini_key: str, gemini_model: str, l
 
 
 # ---------- 管理中心 ----------
+def _support_grants(conn, tid, me):
+    """企業自行核准、撤銷平台的臨時技術支援，並查閱自己的支援紀錄（A5-07、A5-08）。"""
+    from . import platform_policy as PP
+    p, se = PP.plan(conn, tid), PP.seats(conn, tid)
+    st.caption(f"服務方案：{p['方案']}｜{p['狀態']}｜到期 {p['到期日'] or '未設定'}｜帳號席次 {se['說明']}")
+    st.caption("平台預設看不到本公司的案件與報價。需要平台協助查問題時，在這裡核准指定人員、用途、資料範圍與期限；"
+               "授權只能唯讀，可隨時撤銷，到期自動失效。")
+    gs = PP.grants(conn, tid)
+    if gs:
+        st.dataframe(pd.DataFrame(gs).drop(columns=["id", "tenant_id", "公司"]), width="stretch", hide_index=True)
+    if me["role"] in PP.GRANT_ROLES:
+        with st.form("sg_new", clear_on_submit=True):
+            a, b = st.columns(2)
+            who = a.text_input("平台支援人員（姓名須與平台管理者名稱相同）")
+            why = b.text_input("用途", placeholder="例如：報價單 PDF 缺字，請協助查看")
+            c, d, e = st.columns(3)
+            scope = c.selectbox("資料範圍", PP.DATA_SCOPES)
+            act = d.selectbox("允許動作", PP.ACTIONS)
+            days = e.number_input("期限（天）", 1, PP.MAX_GRANT_DAYS, 1)
+            if st.form_submit_button("核准支援", type="primary"):
+                try:
+                    PP.create_grant(conn, tid, me, who, why, scope, act, int(days))
+                    st.session_state["_flash"] = f"已核准 {who} 的技術支援，{int(days)} 天後自動失效"
+                    st.rerun()
+                except CaseError as err:
+                    st.error(str(err))
+        live = [g for g in gs if g["狀態"] == "有效"]
+        if live:
+            x, y = st.columns([3, 1], vertical_alignment="bottom")
+            g = x.selectbox("撤銷授權", live, format_func=lambda g: f"#{g['id']} {g['支援人員']}｜{g['資料範圍']}", key="sg_rv")
+            if y.button("撤銷", key="sg_rv_go"):
+                PP.revoke_grant(conn, tid, g["id"], me)
+                st.rerun()
+    st.markdown("**本公司的支援紀錄**（平台每次存取與被拒絕的嘗試；不含內容）")
+    log = PP.support_log(conn, tid)
+    if log:
+        st.dataframe(pd.DataFrame(log).drop(columns=["公司"]), width="stretch", hide_index=True)
+    else:
+        st.caption("尚無紀錄。")
+
+
 def admin_center(conn, cfg, tid, me, today):
     from . import approval_policy as AP
     TU.flash()
     role = me["role"]
-    t1, t2, t3, t4, t5 = st.tabs(["帳號與邀請碼", "業績目標", "分級授權規則", "異動紀錄", "測試資料"])
+    t1, t2, t3, t4, t5, t6 = st.tabs(["帳號與邀請碼", "業績目標", "分級授權規則", "異動紀錄", "測試資料",
+                                      "技術支援授權"])
+    with t6:
+        _support_grants(conn, tid, me)
     with t5:       # 主管查看與重新分類測試案（M5-01）
         from .datascope_ui import panel
         st.caption("正式統計只算「正式」案件；測試與展示案件照常列在待辦與清單中，並標示「測試」。")

@@ -59,7 +59,15 @@ page = st.navigation(
     position="hidden",
 )
 with db_lock():     # 共用一條資料庫連線：多人同時操作時依序執行，避免查詢互相干擾
+    import time as _time
+    _t0 = _time.perf_counter()
     try:
         page.run()
     finally:
+        try:            # 頁面耗時（A5-18）：只記頁面名稱、毫秒與版本，不記任何內容；失敗不影響使用
+            from casemgr.platform_policy import app_version, record_perf
+            _name = "平台管理中心" if page.url_path == "admin" else st.session_state.get("workspace_page") or "登入"
+            record_perf(get_conn(), str(_name), int((_time.perf_counter() - _t0) * 1000), app_version())
+        except Exception:  # noqa: BLE001
+            pass
         sync_db()     # 有異動就把資料庫快照備份到 Supabase Storage（未設定時不做事）

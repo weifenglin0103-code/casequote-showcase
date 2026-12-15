@@ -117,7 +117,8 @@ def test_admin_overview_ui(tmp_path, monkeypatch):
         text = " ".join(str(m.value) for m in at.markdown) + " ".join(str(m.value) for m in at.caption)
         assert "需要處理" in text and "設定不完整" in text
         nav = [b.key for b in at.button if (b.key or "").startswith("anav_")]
-        assert {"anav_總覽", "anav_公司管理", "anav_已開通", "anav_系統狀態", "anav_維運", "anav_操作稽核"} <= set(nav)
+        assert {"anav_總覽", "anav_公司管理", "anav_已開通", "anav_系統狀態", "anav_維運", "anav_操作稽核",
+                "anav_服務方案", "anav_技術支援"} <= set(nav)
         for k in nav:                       # 左側導覽每一頁都能開啟
             next(b for b in at.button if b.key == k).click().run()
             assert not at.exception, (k, at.exception)

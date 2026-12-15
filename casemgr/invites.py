@@ -114,6 +114,9 @@ def redeem_invite(conn: sqlite3.Connection, email: str, code: str, new_password:
         raise CaseError(BAD_INVITE)
     username = row["username"] or _free_username(conn, email_n, row["id"])
     A.check_new_password(username, new_password)
+    if row["account_status"] != A.ACTIVE:        # 重設密碼不佔新席次；首次開通要檢查席次（A5-04）
+        from .platform_policy import check_seat
+        check_seat(conn, row["tenant_id"])
     conn.execute("UPDATE staff SET username=?, password_hash=?, account_status=?, invite_hash=NULL,"
                  " invite_expires_at=NULL WHERE id=?",
                  (username, A.hash_password(new_password), A.ACTIVE, row["id"]))

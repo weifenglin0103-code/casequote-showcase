@@ -354,8 +354,8 @@ def _account_list(conn) -> None:
         pending = [a for a in pending if a.get("tenant_code") == scope_code]
         active = [a for a in active if a.get("tenant_code") == scope_code]
     # 測試資料分類屬企業營運，移到前台主管的管理中心；平台不再看到案號與分類預覽（A5-02、A5-05）
-    names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "系統狀態", "維運",
-             "操作稽核", "管理者"]
+    names = ["總覽", "邀請碼", f"待開通（{len(pending)}）", f"已開通（{len(active)}）", "公司管理", "服務方案",
+             "系統狀態", "維運", "技術支援", "操作稽核", "管理者"]
     shown = AO.allowed_tabs(me, names)
     sel = _admin_nav(conn, shown)          # 左側導覽取代九個橫向分頁（A2 首頁提案）
     env_badge(conn)
@@ -420,10 +420,11 @@ def _account_list(conn) -> None:
 
 
 ADMIN_GROUPS = (("平台總覽", ("總覽",)), ("組織管理", ("公司管理",)),
-                ("帳號與權限", ("邀請碼", "待開通", "已開通", "管理者")), ("服務監控", ("系統狀態",)),
-                ("資料與維運", ("維運",)), ("操作稽核", ("操作稽核",)))
+                ("帳號與權限", ("邀請碼", "待開通", "已開通", "管理者")), ("服務監控", ("系統狀態", "服務方案")),
+                ("資料與維運", ("維運", "技術支援")), ("操作稽核", ("操作稽核",)))
 ADMIN_ICONS = {"總覽": "dashboard", "公司管理": "apartment", "邀請碼": "key", "待開通": "person_add", "已開通": "group",
-               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "操作稽核": "fact_check"}
+               "管理者": "admin_panel_settings", "系統狀態": "monitor_heart", "維運": "backup", "服務方案": "contract", "技術支援": "support_agent",
+               "操作稽核": "fact_check"}
 
 
 def admin_title() -> str:
@@ -463,6 +464,12 @@ def _rest_tabs(conn, tabs, names, companies, status, admins_tab) -> None:
     if "系統狀態" in tabs:
         with status:
             _system_status(conn)
+    if "服務方案" in tabs:
+        with tabs["服務方案"]:
+            _plans_panel(conn)
+    if "技術支援" in tabs:
+        with tabs["技術支援"]:
+            _support_panel(conn)
     if "管理者" in tabs:
         with admins_tab:
             _admins_panel(conn)
@@ -484,7 +491,7 @@ def _account_card(conn, a) -> None:
             tid = conn.execute("SELECT tenant_id FROM staff WHERE id=?", (a["staff_id"],)).fetchone()["tenant_id"]
             imp = AO.staff_impact(conn, tid, a["name"])
             st.caption(f"影響：進行中案件 {len(imp['進行中案件'])} 件、待核准報價 {imp['待核准報價']}、未結交辦 {imp['未結交辦']}"
-                       + (f"（{'、'.join(imp['進行中案件'][:5])}）" if imp["進行中案件"] else ""))
+                       "（平台只看筆數；交接對象由企業主管決定）")
             others = [r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND active=1 AND role='業務'"
                                                       " AND name!=? ORDER BY name", (tid, a["name"]))]
             if imp["進行中案件"] and others:
@@ -631,6 +638,22 @@ def _ops_panel(conn) -> None:
     from . import admin_ops as AO
     st.markdown("**資料存放位置**")
     st.dataframe(pd.DataFrame(AO.PERSISTENCE), hide_index=True, width="stretch")
+    from . import platform_policy as PP
+    st.markdown("**資料層隔離檢查**（A5-10：在記憶體副本上檢查，正式資料不變；只回報檢查結果，不顯示企業資料）")
+    if st.button("執行隔離檢查", key="iso_run"):
+        res = PP.isolation_audit(conn)
+        AO.syslog(conn, "資料隔離檢查", _admin_actor()["name"], passed=sum(r["結果"] == "通過" for r in res), total=len(res))
+        conn.commit()
+        st.session_state["iso_res"] = res
+    if st.session_state.get("iso_res"):
+        res = st.session_state["iso_res"]
+        bad = [r for r in res if r["結果"] != "通過"]
+        (st.error if bad else st.success)(f"通過 {len(res) - len(bad)}／{len(res)} 項")
+        st.dataframe(pd.DataFrame(bad or res), hide_index=True, width="stretch")
+    st.markdown("**效能監控**（A5-18：近 7 天頁面耗時與部署版本；不含案件內容）")
+    perf = PP.perf_summary(conn)
+    st.caption(f"目前版本 {PP.app_version() or '未知'}。外部監控請另用 UptimeRobot 等服務監看網址，平台故障時仍能告警。")
+    st.dataframe(pd.DataFrame(perf), hide_index=True, width="stretch") if perf else st.caption("尚無耗時紀錄。")
     st.markdown("**備份還原演練**")
     st.caption("從 Supabase 下載 latest.db 還原成暫存副本（不動正式資料），逐表比對帳號、案件、報價、核准與附件筆數。")
     if st.button("執行還原演練", key="drill"):
@@ -719,20 +742,97 @@ def _ops_panel(conn) -> None:
 
 
 def _audit_panel(conn) -> None:
-    """操作稽核（A-13）：登入、權限與資料變更的時間、操作者與影響範圍。"""
+    """平台稽核（A5-19）：只查平台自己的管理操作；企業內部日誌在各企業的管理中心。分頁查詢，不受 500 筆限制。"""
     import pandas as pd
 
     from . import admin_ops as AO
+    st.caption("只列平台人員的管理操作（方案、權限、支援、授權拒絕、維運）。企業員工的操作紀錄留在各企業，由企業自行查閱。")
     c1, c2, c3, c4 = st.columns(4)
-    grp = c1.selectbox("類別", ["全部"] + list(AO.AUDIT_GROUPS), key="au_g")
-    ts = [dict(r) for r in conn.execute("SELECT id, name FROM tenants ORDER BY id")]
-    t = c2.selectbox("公司", [None] + ts, format_func=lambda r: "全部" if r is None else r["name"], key="au_t")
-    who = c3.text_input("操作者", key="au_w")
-    days = c4.number_input("最近幾天", 1, 365, 30, key="au_d")
-    rows = AO.audit(conn, "" if grp == "全部" else grp, t["id"] if t else None, who, int(days))
-    st.caption(f"共 {len(rows)} 筆（最多顯示 500 筆）")
-    if rows:
-        st.dataframe(pd.DataFrame(AO.localize_rows(rows)), hide_index=True, width="stretch")
+    kinds = AO.platform_audit(conn, days=3650, per_page=1)["動作"]
+    k = c1.selectbox("類別", ["全部", *kinds], key="au_g")
+    who = c2.text_input("操作者", key="au_w")
+    days = c3.number_input("最近幾天", 1, 3650, 30, key="au_d")
+    pg = c4.number_input("頁", 1, 100000, 1, key="au_p")
+    res = AO.platform_audit(conn, "" if k == "全部" else k, who, int(days), int(pg))
+    st.caption(f"共 {res['總筆數']} 筆，第 {res['頁']}／{res['頁數']} 頁（每頁 200 筆）")
+    if res["資料"]:
+        df = pd.DataFrame(AO.localize_rows(res["資料"]))
+        st.dataframe(df, hide_index=True, width="stretch")
+        me = _admin_actor()
+        if AO.scope_of(me) in ("平台", "稽核"):           # 授權匯出：只有平台與稽核權限
+            st.download_button("匯出本頁 CSV", df.to_csv(index=False).encode("utf-8-sig"), "平台稽核.csv", "text/csv",
+                               key="au_csv", on_click=lambda: AO.syslog(conn, "匯出平台稽核", me["name"], page=res["頁"]))
+
+
+def _plans_panel(conn) -> None:
+    """服務方案與席次（A5-04、A5-17）：平台只管方案、席次上限、服務狀態與到期日，看不到員工姓名或營運資料。"""
+    import pandas as pd
+
+    from . import platform_policy as PP
+    me = _admin_actor()
+    ts = [dict(r) for r in conn.execute("SELECT id, code, name FROM tenants ORDER BY id")]
+    rows = []
+    for t in ts:
+        p, se = PP.plan(conn, t["id"]), PP.seats(conn, t["id"])
+        rows.append({"公司": f"{t['name']}（{t['code']}）", "方案": p["方案"], "服務狀態": p["狀態"],
+                     "到期日": p["到期日"] or "未設定", "席次": se["說明"]})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    if not ts:
+        return
+    t = st.selectbox("調整公司", ts, format_func=lambda r: f"{r['name']}（{r['code']}）", key="pl_t")
+    p = PP.plan(conn, t["id"])
+    c1, c2, c3, c4 = st.columns(4)
+    name = c1.text_input("方案", value=p["方案"], key=f"pl_n_{t['id']}")
+    lim_on = c2.checkbox("限制席次", value=p["席次上限"] is not None, key=f"pl_lo_{t['id']}")
+    lim = c2.number_input("席次上限", 0, 10000, int(p["席次上限"] or PP.seats(conn, t["id"])["已用"] or 1),
+                          key=f"pl_l_{t['id']}", disabled=not lim_on)
+    stt = c3.radio("服務狀態", PP.PLAN_STATES[:2], index=0 if p["狀態"] != "暫停" else 1, key=f"pl_s_{t['id']}")
+    from datetime import date as _d
+    exp = c4.date_input("到期日", value=_d.fromisoformat(p["到期日"]) if p["到期日"] else None, key=f"pl_e_{t['id']}")
+    why = ""
+    if stt == "暫停" and p["狀態"] == "服務中":
+        imp = PP.stop_impact(conn, t["id"])
+        st.warning(f"影響：{imp['影響']}。{imp['不會變動']}。復原：{imp['復原方式']}。")
+        why = st.text_input("暫停原因（必填，企業會看到）", key=f"pl_w_{t['id']}")
+    if st.button("儲存方案", key=f"pl_go_{t['id']}", type="primary"):
+        try:
+            PP.set_plan(conn, t["id"], name, int(lim) if lim_on else None, stt, exp or None, me["name"], why)
+            st.session_state[_FLASH] = f"已更新 {t['name']} 的服務方案"
+            st.rerun()
+        except CaseError as e:
+            st.error(str(e))
+
+
+def _support_panel(conn) -> None:
+    """技術支援（A5-07、A5-08）：授權只能由企業核准；平台在有效期限內依授權範圍唯讀檢視，每次存取都記錄。"""
+    import pandas as pd
+
+    from . import platform_policy as PP
+    me = _admin_actor()
+    st.caption("預設沒有任何企業的存取權。企業的總經理或業務主管在前台「管理中心 → 技術支援授權」核准指定人員、用途、"
+               f"資料範圍與期限（最長 {PP.MAX_GRANT_DAYS} 天），可隨時撤銷，到期自動失效。平台不能修改企業資料。")
+    gs = PP.grants(conn)
+    if gs:
+        st.dataframe(pd.DataFrame(gs).drop(columns=["id", "tenant_id"]), hide_index=True, width="stretch")
+    else:
+        st.caption("目前沒有任何企業授權。")
+    mine = [g for g in gs if g["狀態"] == "有效" and g["支援人員"] == me["name"]]
+    if mine:
+        g = st.selectbox("以授權身分唯讀檢視", mine, format_func=lambda g: f"#{g['id']} {g['公司']}｜{g['資料範圍']}｜到期 {g['到期']}",
+                         key="sp_pick")
+        if st.button("開啟（會記錄在企業的支援紀錄）", key="sp_open"):
+            try:
+                st.session_state["sp_rows"] = PP.support_view(conn, {"kind": "platform", "name": me["name"],
+                                                                     "scope": me.get("scope")}, g["tenant_id"])
+            except CaseError as e:
+                st.error(str(e))
+        if st.session_state.get("sp_rows") is not None:
+            st.dataframe(pd.DataFrame(st.session_state["sp_rows"]), hide_index=True, width="stretch")
+    elif gs:
+        st.caption(f"你（{me['name']}）目前沒有有效授權；授權須由企業指定你的名字。")
+    with st.expander("支援存取紀錄（含被拒絕的嘗試）"):
+        log = PP.support_log(conn)
+        st.dataframe(pd.DataFrame(log), hide_index=True, width="stretch") if log else st.caption("尚無紀錄。")
 
 
 def _admins_panel(conn) -> None:
