@@ -3,6 +3,10 @@
 此檔案由 GitHub Actions 根據推送至 `main` 的 Git 提交自動產生。
 每筆紀錄包含提交日期與時間（台灣時間，UTC+08:00）、提交者、提交訊息與異動檔案。
 
+## 2026-12-15
+
+- **09:07** — **總經理與業務主管試用回饋：分頁各自登入、分級授權與附條件核准、案件分工與交辦、經營總覽、團隊、財務收款、會議週報、管理中心** — Claude (`020398d`)
+  - 異動檔案：`casemgr/approval_policy.py`, `casemgr/assignments.py`, `casemgr/case_page.py`, `casemgr/cookie_reader/index.html`, `casemgr/dashboard_pages.py`, `casemgr/dashboards.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/quotes.py`, `casemgr/remember.py`, `casemgr/report.py`, `casemgr/team.py`, `casemgr/todos.py`, `casemgr/weekly.py`, `casemgr/workspace.py`, `tests/test_gm_manager.py`
 ## 2026-12-14
 
 - **16:54** — **聯絡紀錄時間改用工作基準日與台北時間** — Claude (`0ff4f11`)
