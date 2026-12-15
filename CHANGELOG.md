@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **15:08** — **前台第六輪與後台第四輪試用改善：分類前後完整影響（平台與公司正式案件、可估案件、預估成交、重大風險、高價值）只試算不寫入；業務申請分類、主管確認或駁回並通知；原因必填（常用原因＋自訂，空白停用）；分類批次列出案件、原分類、金額與可復原狀態；重大風險金額排除測試案並另列；例會可信度與排除疑似案情境；影響金額未評估不顯示 0；交辦無資料不顯示空白百分比；空白試算改為起始引導；待辦卡片快捷設期限與不設期限原因；排序依據說明；測試信箱寄出保留正式寄送待辦、預覽待辦改業務可懂說明；後台資料品質健檢、檢查時效、台北時間** — Claude (`feeeb2c`)
+  - 異動檔案：`casemgr/admin_ops.py`, `casemgr/case_page.py`, `casemgr/datascope.py`, `casemgr/datascope_ui.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/manager_pages.py`, `casemgr/report.py`, `casemgr/todo_ui.py`, `casemgr/todos.py`, `casemgr/workflow.py`, `casemgr/workspace.py`, `tests/test_round5.py`
 - **14:27** — **前台第五輪與後台第三輪試用改善：測試資料中心（正式／展示／測試分類、疑似測試待確認、批次預覽、稽核與整批復原）；例外報價核准須寫意見；預估逐案缺漏與指標公式；交辦文字具體化；風險金額依性質拆分與尚未評估；交辦空白狀態；需求頁提示依階段；報價草稿與最新版本標示；決策排序記住偏好；團隊頁分列人力與案件風險；後台一鍵健檢（耗時、單項重試、歷史、PDF）、帳號生命週期、台北時區、統計卡片可點入、版本紀錄白話化、信箱設定步驟** — Claude (`14fb065`)
   - 異動檔案：`casemgr/admin_ops.py`, `casemgr/assignments.py`, `casemgr/case_page.py`, `casemgr/datascope.py`, `casemgr/datascope_ui.py`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/quotes.py`, `casemgr/todo_ui.py`, `casemgr/workspace.py`, `tests/test_approval_turns.py`, `tests/test_round4.py`, `tests/test_round5.py`, `tests/test_step2.py`
 - **12:03** — **第五批（二）AI 分析：業務預算分析、方案推薦、成交建議；主管商機策略、毛利分析、團隊摘要；總經理預測可靠度、商機流失、決策成效。先由程式整理事實與缺項（資料不足不呼叫 AI、不扣額度），AI 只依事實寫建議草稿；後台 AI 用量加本月次數、估算費用、每月額度與超額警示，額度用完即停止** — Claude (`98095c8`)
