@@ -5,6 +5,8 @@
 
 ## 2026-12-15
 
+- **15:57** — **前台第七輪與後台第五輪試用改善：分類影響預覽只顯示本公司並加變化欄、幣別與統計範圍，無法估算不以 0 元取代；7／30／90 天預測不再輸出 None、0／0，拆出總案量、已填與未填成交日、本期可估件數；保守／基準／樂觀並列包含與排除疑似案；待辦分列案件負責人與當前責任人，團隊表另計等待他人，新增逐筆對帳（業務、主管、企業管理者、等待客戶、未分派）；簽核、退回、狀態與異動紀錄標示台北時區到秒；升級門檻的影響金額未評估不寫 0 元；平台後台移除測試資料分頁與案件量，資料品質健檢只列筆數，案號明細改在企業管理中心；後台未檢查件數與上線健檢同一口徑（含寄信模式）** — Claude (`64a79f8`)
+  - 異動檔案：`casemgr/admin_ops.py`, `casemgr/case_page.py`, `casemgr/dashboard_pages.py`, `casemgr/datascope.py`, `casemgr/datascope_ui.py`, `casemgr/insights.py`, `casemgr/login_page.py`, `casemgr/management.py`, `casemgr/manager_pages.py`, `casemgr/quotes.py`, `casemgr/report.py`, `casemgr/team.py`, `casemgr/workspace.py`, `tests/test_round4.py`, `tests/test_round5.py`, `tests/test_round7.py`
 - **15:16** — **分類影響表的重大風險金額改用 NT$ 千分位顯示** — Claude (`4f5ebbd`)
   - 異動檔案：`casemgr/datascope.py`
 - **15:14** — **修正部署後主管頁面錯誤：Streamlit Cloud 未重新載入已更新的模組（datascope 缺少新函式）。啟動時比對模組原始碼與載入版本，過期就整批重新載入；側欄申請件數加防護** — Claude (`ec991c7`)
