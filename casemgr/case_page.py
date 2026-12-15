@@ -137,6 +137,7 @@ def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit, me)
         _help_box(conn, tid, case, today, actor)
     elif me["role"] in ("業務主管", "總經理"):
         _progress_box(conn, tid, case, today, me)
+    _test_flag(conn, tid, case, me)
     _people(conn, cfg, tid, case, today, me)
     _assignments(conn, tid, case, today, me)
     if can_edit:
@@ -414,6 +415,29 @@ def _assignments(conn, tid, case, today, me):
     for h in helps[-3:]:
         if h["status"] == "已結案":
             st.caption(f":material/forum: 求助「{safe_text(h['title'])}」— {safe_text(h['owner'])} 回覆：{safe_text(h['report'] or '')}")
+
+
+def _test_flag(conn, tid, case, me):
+    """測試案件標記（S4-04）：標記後不計入正式業績、預估成交與週報；取消要寫原因。"""
+    from . import datascope as DS
+    from .cases import CaseError
+    if me["name"] != case["owner"] and me["role"] not in ("業務主管", "總經理"):
+        return
+    auto = not case["is_test"] and DS.is_test(case)
+    if DS.is_test(case):
+        st.info("測試案件：不計入正式業績、預估成交與週報" + ("（客戶名稱為示範／測試開頭，自動判定）" if auto else ""),
+                icon=":material/science:")
+    if auto:
+        return
+    with st.popover("取消測試標記" if case["is_test"] else "標記為測試案件", icon=":material/science:"):
+        reason = st.text_input("原因" + ("（必填：取消後會計入正式業績）" if case["is_test"] else "（選填）"),
+                               key=f"tst_r_{case['id']}")
+        if st.button("確認", key=f"tst_b_{case['id']}", type="primary"):
+            try:
+                DS.mark(conn, tid, case["id"], not case["is_test"], me["name"], me["role"], reason)
+                st.rerun()
+            except CaseError as e:
+                st.error(str(e))
 
 
 BUDGET_STATUS = ("已提供", "客戶拒絕透露", "客戶尚未決定", "客戶要求先報價")

@@ -102,6 +102,28 @@ def budget_position(budget_ex_tax, q: QuoteResult) -> tuple[str, Decimal]:
     return "預算充足", b - q.suggested_ex_tax
 
 
+BUDGET_GAP_RATIO = 3   # 報價與預算差到 3 倍以上（或不到三分之一）就提示核對（S4-03）
+
+
+def budget_gap(budget_ex_tax, price_ex_tax) -> dict:
+    """同為未稅口徑比較客戶預算與報價（S4-03、M4-09）：差額、倍數，差距過大時提示核對金額、單位與期間。
+    預算未提供（None 或空白）回傳狀態「未提供」，不當成 0 元（S4-06）。"""
+    if budget_ex_tax in (None, ""):
+        return {"狀態": "未提供", "預算": None, "報價": int(price_ex_tax), "差額": None, "倍數": None,
+                "提示": "客戶未提供預算，可先依成本試算；送審時會註明", "需核對": False}
+    b, p = int(_dec(budget_ex_tax, "客戶預算")), int(price_ex_tax)
+    if b <= 0:
+        return {"狀態": "預算為 0", "預算": b, "報價": p, "差額": p - b, "倍數": None,
+                "提示": "預算記為 0 元：若客戶其實沒有提供，請把預算欄清空", "需核對": True}
+    ratio = round(p / b, 1)
+    far = ratio >= BUDGET_GAP_RATIO or ratio <= round(1 / BUDGET_GAP_RATIO, 2)
+    tip = (f"報價是預算的 {ratio:g} 倍" if ratio >= 1 else f"報價只有預算的 {ratio:.0%}")
+    if far:
+        tip += "，差距過大：請核對金額單位（元／萬元）、期間（月／年／合約總價）、稅別與報價範圍，送審時在送審原因說明"
+    return {"狀態": "差距過大" if far else ("高於預算" if p > b else "在預算內"), "預算": b, "報價": p,
+            "差額": p - b, "倍數": ratio, "提示": tip, "需核對": far}
+
+
 def required_approvals(margin: Decimal, total_incl_tax: Decimal,
                        gm_margin_below=Decimal("0.15"),
                        gm_total_at_least=Decimal("2000000")) -> list[str]:

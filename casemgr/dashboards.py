@@ -45,6 +45,17 @@ def case_amount(conn, case_id: int) -> int:
     return int(h["price_incl_tax"]) if h else 0
 
 
+def amount_basis(conn, case_id: int) -> str:
+    """case_amount 取用的金額來源（M4-05、G4-06）：已寄出報價／已核准未寄出／歷史報價／無。"""
+    q = conn.execute("SELECT status, version FROM quotes WHERE case_id=? AND status IN ('已核准','已寄出')"
+                     " ORDER BY version DESC LIMIT 1", (case_id,)).fetchone()
+    if q:
+        return f"v{q['version']} " + ("已寄出報價" if q["status"] == "已寄出" else "已核准、未寄出")
+    h = conn.execute("SELECT 1 FROM history_quotes WHERE case_id=? AND price_incl_tax IS NOT NULL LIMIT 1",
+                     (case_id,)).fetchone()
+    return "歷史報價" if h else "無報價"
+
+
 def won_on(conn, case_id: int) -> Optional[str]:
     """推進到簽約的日期（異動紀錄）；查無時回傳 None。"""
     for r in conn.execute("SELECT detail, at FROM events WHERE case_id=? AND kind='階段異動' ORDER BY id DESC", (case_id,)):

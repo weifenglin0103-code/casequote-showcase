@@ -142,7 +142,9 @@ def health(conn, cfg, tenant_id: int, as_of: date) -> dict:
 def forecast(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
     """成交預測：有預計成交日且有報價的案件 × 成交機率；收款預測：到期未收的款項。附可估範圍。"""
     exp = {r["case_id"]: r for r in M.expected_won(conn, cfg, tenant_id, as_of)["明細"]}
-    active = conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage NOT IN ('簽約','未成交')", (tenant_id,)).fetchall()
+    from . import datascope as DS
+    active = conn.execute("SELECT * FROM cases WHERE tenant_id=? AND stage NOT IN ('簽約','未成交')" + DS.real_sql(),
+                          (tenant_id,)).fetchall()
     out = []
     for days in (7, 30, 90):
         end = as_of + timedelta(days=days)
@@ -163,7 +165,8 @@ def customers(conn, cfg, tenant_id: int, as_of: date) -> list[dict]:
     from .todos import enrich
     todos = enrich(todo_items(conn, cfg, tenant_id, as_of), as_of)
     by: dict[str, dict] = {}
-    for c in conn.execute("SELECT * FROM cases WHERE tenant_id=?", (tenant_id,)):
+    from . import datascope as DS
+    for c in conn.execute("SELECT * FROM cases WHERE tenant_id=?" + DS.real_sql(), (tenant_id,)):
         d = by.setdefault(c["company_name"], {"客戶": c["company_name"], "案件": 0, "成交": 0, "毛利": 0, "毛利資料": 0,
                                               "風險": [], "最低機率": None})
         d["案件"] += 1

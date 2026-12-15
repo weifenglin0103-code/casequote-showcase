@@ -49,7 +49,8 @@ def personal(conn, cfg, tenant_id: int, owner: Optional[str], as_of: date, perio
     from .deal_score import score_case
     from .report import todo_items
     start, end = period_range(period, as_of)
-    sql = "SELECT * FROM cases WHERE tenant_id=?" + (" AND owner=?" if owner else "")
+    from . import datascope as DS
+    sql = "SELECT * FROM cases WHERE tenant_id=?" + DS.real_sql() + (" AND owner=?" if owner else "")
     cases = conn.execute(sql, (tenant_id, owner) if owner else (tenant_id,)).fetchall()
     todos = None
     won, lost, pipeline = [], [], []

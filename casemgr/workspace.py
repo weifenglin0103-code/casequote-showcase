@@ -292,6 +292,14 @@ with st.sidebar:
                       help=f"{n_mine} 份報價等候你簽核" if label != name else None)
     if DEMO_DATE:
         st.warning(f"展示模擬日期：{WORK_TODAY:%Y-%m-%d}　\n實際今天 {WD.real_today():%Y-%m-%d}", icon=":material/event:")
+    from casemgr import datascope as _DS
+    _ntest = _DS.counts(conn, TID)["測試案件"]
+    _DS.set_including(st.toggle(f"納入測試／示範資料（{_ntest} 件）", key="include_test_data", value=False,
+                                disabled=not _ntest,
+                                help="預設只算正式案件。打開後業績、預估成交與週報會一併計入測試／示範案件，"
+                                     "指標旁會標示「含測試資料」。"))
+    if _DS.including():
+        st.warning("目前業績指標含測試／示範資料，非正式業績", icon=":material/science:")
     if me["role"] == "總經理":
         st.toggle("顯示完整功能", key="gm_full_nav", help="預設只顯示經營、核准、風險、團隊、財務與週報入口")
     with st.expander("工作環境"):
@@ -1131,6 +1139,13 @@ elif page == "報價試算":
         if budget:
             label, diff = budget_position(budget, q)
             (st.error if label == "預算低於底價" else st.info)(f"{label}：差額 {diff:,} 元")
+            from casemgr.pricing import budget_gap as _bgap
+            _bg = _bgap(budget, q.price_ex_tax)       # 預算與報價並列、標出倍數（S4-03）
+            _bc = st.columns(3)
+            _bc[0].metric("客戶預算（未稅）", f"{_bg['預算']:,}")
+            _bc[1].metric("採用未稅報價", f"{_bg['報價']:,}")
+            _bc[2].metric("差額", f"{_bg['差額']:,}", f"{_bg['倍數']:g} 倍" if _bg["倍數"] else None, delta_color="off")
+            (st.warning if _bg["需核對"] else st.caption)(_bg["提示"])
         else:      # 客戶未提供預算仍可報價（S3-02）
             _bs = case["budget_status"] if "budget_status" in case.keys() else None
             st.info(f"客戶未提供預算（{_bs or '尚未標記原因，可在案件頁總覽選擇預算狀態'}）："
@@ -1232,7 +1247,21 @@ elif page == "核准與寄送":
                    "較建議價折讓": f"{disc:.1f}%", "付款條件": q["payment_terms"] or "未填",
                    "特殊條款": q["special_terms"] or "無", "效期至": quote_valid_until(CFG, tenant["industry"], q).isoformat(),
                    "需核准": roles, "送審原因": q["submit_note"] or "未填"}
+        # 毛利例外與預算對照（M4-03、M4-09、G4-05）：差距、標準與送審原因放在同一張摘要
+        from casemgr import datascope as _DS
+        from casemgr import management as _M
+        from casemgr.pricing import budget_gap as _bgap
+        _std = float(CFG.industries[tenant["industry"]].target_margin)
+        _mg = float(q["margin"])
+        summary["毛利 vs 公司標準"] = (f"{_mg:.1%}／標準 {_std:.0%}，" + (f"低 {(_std - _mg) * 100:.1f} 個百分點" if _mg < _std
+                                                                    else "已達標"))
+        _bg = _bgap(_M._budget_value(conn, CFG, TID, cs["id"]), int(q["price_ex_tax"]))
+        summary["客戶預算（未稅）"] = ("未提供" if _bg["預算"] is None else f"{_bg['預算']:,}") + f"｜{_bg['提示']}"
+        if _DS.is_test(cs):
+            summary["資料性質"] = "測試案件：不計入正式業績與預估成交"
         st.dataframe(pd.DataFrame([{"項目": k, "內容": v} for k, v in summary.items()]), width="stretch", hide_index=True)
+        if _bg["需核對"]:
+            st.warning("預算差距過大：" + _bg["提示"])
         reasons = AP.quote_reasons(q)
         for r in reasons:
             if r["層級"] == "總經理":
@@ -1253,6 +1282,11 @@ elif page == "核准與寄送":
                 d = QT.diff(conn, TID, prev["id"], q["id"])
                 st.dataframe(pd.DataFrame(d["items"]), width="stretch", hide_index=True)
                 st.dataframe(pd.DataFrame(d["totals"]), width="stretch", hide_index=True)
+        from casemgr.quotes import status_trail as _trail
+        _tr = _trail(conn, TID, q["case_id"])
+        if _tr:
+            with st.expander(f"報價狀態異動紀錄 · {len(_tr)}（版本、時間、操作者、異動後狀態）"):
+                st.dataframe(pd.DataFrame(_tr), width="stretch", hide_index=True)
         hist = [h for h in approval_history(conn, TID, q["case_id"]) if h["版本"] != q["version"]]
         if hist:
             with st.expander(f"歷史簽核與退件原因 · {len(hist)}"):
@@ -1260,14 +1294,17 @@ elif page == "核准與寄送":
 
     st.caption(f"以 {me['name']}／{me['role']} 身分操作。核准只認登入者在人員名單中的在職角色，且不可核准自己建立的報價。")
     mine = {p["id"] for p in pending_for(conn, TID, me["name"])}
-    qs = conn.execute("SELECT q.*, c.case_no, c.company_name FROM quotes q JOIN cases c ON c.id=q.case_id"
+    qs = conn.execute("SELECT q.*, c.case_no, c.company_name, c.is_test FROM quotes q JOIN cases c ON c.id=q.case_id"
                       " WHERE c.tenant_id=? AND q.status != '作廢'" + (" AND c.owner=?" if IS_SALES else "")
                       + " ORDER BY q.id DESC", (TID, ACTOR) if IS_SALES else (TID,)).fetchall()
     if not qs:
         st.info("目前沒有報價版本。")
     for q in qs:
         roles = "、".join(json.loads(q["required_roles"]))
-        with st.expander(safe_text(f"{q['quote_no'] or ''}　{q['company_name']}　未稅 {q['price_ex_tax']:,}　{q['status']}"),
+        from casemgr import datascope as _DS
+        _tag = "【測試】" if _DS.is_test(q) else ""
+        with st.expander(safe_text(f"{_tag}{q['quote_no'] or ''}　v{q['version']}　{q['company_name']}"
+                                   f"　未稅 {q['price_ex_tax']:,}　{q['status']}"),
                          expanded=q["status"] in ("待送核", "待加簽", "已核准")):
             _show_review(q, roles)
             if q["status"] in ("待送核", "待加簽"):

@@ -6,6 +6,8 @@
 - 預估毛利：未稅報價 − 成本 − 管理費；整體毛利率＝總毛利 ÷ 未稅總額。沒有系統報價（只有歷史報價）的案件成本未知，列為資料不全。
 - 有效報價：每案只取最新一版、已寄出、未過效期、案件仍進行中的正式報價。
 - 預估成交：有效報價或最新核准報價 × 成交機率（規則估算），另列沒有報價、無法估算的案件。
+  每筆附「金額依據」：已核准但還沒寄出的報價不算有效報價，所以兩個數字可能不同（M4-05）。
+- 測試／示範案件預設不計入以上指標（datascope）。
 """
 from __future__ import annotations
 
@@ -13,8 +15,9 @@ import json
 from datetime import date, timedelta
 from typing import Optional
 
+from . import datascope as DS
 from .cases import CaseError, LOST, STAGES
-from .dashboards import case_amount, won_on
+from .dashboards import amount_basis, case_amount, won_on
 from .workdays import is_workday
 
 WON = STAGES[-1]
@@ -121,7 +124,7 @@ def profit_of(conn, case_id: int) -> dict:
 
 
 def won_cases(conn, tenant_id: int, start: date, end: date, owner: Optional[str] = None) -> list[dict]:
-    sql = "SELECT * FROM cases WHERE tenant_id=? AND stage=?" + (" AND owner=?" if owner else "")
+    sql = "SELECT * FROM cases WHERE tenant_id=? AND stage=?" + DS.real_sql() + (" AND owner=?" if owner else "")
     out = []
     for c in conn.execute(sql, (tenant_id, WON, owner) if owner else (tenant_id, WON)):
         on = won_on(conn, c["id"])
@@ -139,7 +142,7 @@ def won_cases(conn, tenant_id: int, start: date, end: date, owner: Optional[str]
 def effective_quotes(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None) -> list[dict]:
     from .quotes import quote_valid_until
     tenant = conn.execute("SELECT industry FROM tenants WHERE id=?", (tenant_id,)).fetchone()
-    sql = "SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE))
+    sql = "SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE)) + DS.real_sql()
     args = [tenant_id, *ACTIVE]
     if owner:
         sql += " AND owner=?"
@@ -162,7 +165,7 @@ def expected_won(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = 
     from .deal_score import score_case
     from .report import todo_items
     todos = todo_items(conn, cfg, tenant_id, as_of)
-    sql = "SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE))
+    sql = "SELECT * FROM cases WHERE tenant_id=? AND stage IN (%s)" % ",".join("?" * len(ACTIVE)) + DS.real_sql()
     args = [tenant_id, *ACTIVE]
     if owner:
         sql += " AND owner=?"
@@ -176,8 +179,8 @@ def expected_won(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = 
             continue
         sc = score_case(conn, cfg, tenant_id, c["id"], as_of, todos)
         rows.append({"case_id": c["id"], "案號": c["case_no"], "客戶": c["company_name"], "階段": c["stage"],
-                     "含稅": amt, "成交機率": sc["score"], "預估": round(amt * sc["score"] / 100),
-                     "依據": "；".join(sc["factors"])})
+                     "含稅": amt, "金額依據": amount_basis(conn, c["id"]), "成交機率": sc["score"],
+                     "預估": round(amt * sc["score"] / 100), "依據": "；".join(sc["factors"])})
     return {"合計": sum(r["預估"] for r in rows), "明細": sorted(rows, key=lambda r: -r["預估"]), "無法估算": unknown,
             "規則": "金額 × 成交機率（規則估算，非統計預測）；資料日期 " + as_of.isoformat()}
 
@@ -206,7 +209,7 @@ def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None
     profit = [w for w in won if w["毛利"] is not None]
     ex = sum(w["未稅"] for w in profit)
     gp = sum(w["毛利"] for w in profit)
-    total_cases = conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + (" AND owner=?" if owner else ""),
+    total_cases = conn.execute("SELECT COUNT(*) FROM cases WHERE tenant_id=?" + DS.real_sql() + (" AND owner=?" if owner else ""),
                                (tenant_id, owner) if owner else (tenant_id,)).fetchone()[0]
     eff = effective_quotes(conn, cfg, tenant_id, as_of, owner)
     exp = expected_won(conn, cfg, tenant_id, as_of, owner)
@@ -243,21 +246,38 @@ def overview(conn, cfg, tenant_id: int, as_of: date, owner: Optional[str] = None
         "毛利": gp, "毛利率": round(gp / ex * 100, 1) if ex else None,
         "毛利資料不全": [w for w in won if w["資料"] != "完整"],
         "有效報價": eff, "有效報價金額": sum(e["含稅"] for e in eff),
-        "預估成交": exp,
+        "預估成交": exp, "口徑對照": scope_reconcile(eff, exp),
+        "資料範圍": DS.scope_note(conn, tenant_id),
     }
 
 
+def scope_reconcile(eff: list[dict], exp: dict) -> str:
+    """有效報價與預估成交的納入範圍說明（M4-05、G4-06）：兩者不同時說明差在哪些案件。"""
+    eff_ids = {e["case_id"] for e in eff}
+    extra = [r for r in exp["明細"] if r["case_id"] not in eff_ids]
+    if not extra:
+        return "預估成交的案件都來自有效報價（已寄出、未過效期）"
+    kinds: dict[str, int] = {}
+    for r in extra:
+        k = r["金額依據"].split(" ", 1)[-1]
+        kinds[k] = kinds.get(k, 0) + 1
+    detail = "、".join(f"{k} {n} 件" for k, n in kinds.items())
+    return (f"有效報價只算已寄出且未過效期的報價（{len(eff)} 件）；預估成交另含 {detail}"
+            f"（{'、'.join(r['案號'] for r in extra[:5])}{'…' if len(extra) > 5 else ''}），所以兩個數字不同")
+
+
 # ---------- 風險訊號與決策清單 ----------
-def _budget_value(conn, cfg, tenant_id: int, case_id: int) -> int:
+def _budget_value(conn, cfg, tenant_id: int, case_id: int) -> Optional[int]:
+    """已確認（或建議）的客戶預算；未提供回傳 None，不當成 0 元（S4-06、G4-02）。"""
     from .cases import field_views
     for v in field_views(conn, cfg, tenant_id, case_id):
         if v.field.code in ("budget", "budget_ex_tax"):
             val = v.confirmed if v.status == "已確認" else v.suggested
             try:
-                return int(float(str(val).replace(",", ""))) if val not in (None, "") else 0
+                return int(float(str(val).replace(",", ""))) if val not in (None, "") else None
             except ValueError:
-                return 0
-    return 0
+                return None
+    return None
 
 
 def _needs(conn, cfg, tenant_id: int, case_id: int) -> dict:
@@ -403,8 +423,9 @@ def decision_list(conn, cfg, tenant_id: int, me: dict, as_of: date) -> list[dict
     for q in pending_for(conn, tenant_id, me["name"]):
         c = conn.execute("SELECT * FROM cases WHERE id=?", (q["case_id"],)).fetchone()
         reasons = [r["說明"] for r in json.loads(q["approval_reasons"] or "[]") if r.get("層級") != "業務主管"]
-        out.append({"case_id": c["id"], "類型": "待我核准", "案號": c["case_no"], "客戶": c["company_name"],
-                    "原因": "；".join(reasons) or f"報價 v{q['version']} 待核准", "金額": int(q["total_incl_tax"]),
+        out.append({"case_id": c["id"], "類型": "待我核准", "案號": c["case_no"],
+                    "客戶": ("【測試】" if DS.is_test(c) else "") + c["company_name"],
+                    "原因": f"v{q['version']}（{q['status']}）：" + ("；".join(reasons) or "待核准"), "金額": int(q["total_incl_tax"]),
                     "期限": "", "負責主管": me["name"], "建議行動": "審核報價", "嚴重度": 3})
     for a in AS.escalated(conn, tenant_id, as_of):
         steps = "；".join(f"{h['時間'][:10]} {h['操作者']}{h['動作']}{('：' + h['說明']) if h['說明'] else ''}"

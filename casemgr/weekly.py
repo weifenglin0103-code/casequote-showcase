@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 from . import assignments as AS
+from . import datascope as DS
 from . import management as M
 from .report import weekly_report
 
@@ -80,7 +81,7 @@ def meeting_report(conn, cfg, tenant_id: int, start: date, end: date, as_of: Opt
     nxt_end = as_of + timedelta(days=7)
     next_week = [{"案號": c["case_no"], "客戶": c["company_name"], "負責": c["owner"] or "", "預計成交日": c["expected_close_on"]}
                  for c in conn.execute("SELECT * FROM cases WHERE tenant_id=? AND expected_close_on BETWEEN ? AND ?"
-                                       " AND stage NOT IN ('簽約','未成交')", (tenant_id, as_of.isoformat(), nxt_end.isoformat()))]
+                                       " AND stage NOT IN ('簽約','未成交')" + DS.real_sql(), (tenant_id, as_of.isoformat(), nxt_end.isoformat()))]
     next_week += [{"案號": r["案號"], "客戶": r["客戶"], "負責": "", "預計成交日": f"成交機率 {r['成交機率']}%（推估）"}
                   for r in exp["明細"] if r["成交機率"] >= 60 and r["案號"] not in {x["案號"] for x in next_week}]
     help_needed = [t for t in base["todos"] if t["事件"] in ("人工核對", "報價核准", "交辦待複核", "風險待複核")]

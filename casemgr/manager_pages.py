@@ -131,6 +131,8 @@ def decisions(conn, cfg, tid, me, today, key: str, limit: int = 12, back: str = 
 def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
     ov = M.overview(conn, cfg, tid, today, owner)
     st.caption(f"期間：{ov['期間']}｜範圍：{ov['範圍']}｜成交依簽約日歸月，金額為最新已核准／已寄出報價含稅")
+    if ov["資料範圍"]:
+        (st.warning if "含測試" in ov["資料範圍"] else st.caption)(ov["資料範圍"])
     c = st.columns(4)
     wp = ov["工作日進度"]
     c[0].metric("本月成交", money(ov["成交金額"]), f"{ov['成交件數']} 件｜上月同期 {money(ov['上月同期'])}",
@@ -150,6 +152,8 @@ def kpi_panel(conn, cfg, tid, me, today, owner: str | None = None):
     c[3].metric("預估成交", ov["預估狀態"] or money(ov["預估成交"]["合計"]),
                 f"可估 {cov['可估']}／{cov['總件數']} 件（涵蓋 {cov['比例'] if cov['比例'] is not None else '—'}%）"
                 f"｜有效報價 {money(ov['有效報價金額'])}", delta_color="off", border=True)
+    if ov["預估成交"]["明細"] or ov["有效報價"]:     # 兩個指標的納入範圍（M4-05）
+        st.caption("口徑對照：" + ov["口徑對照"])
     if ov["預估狀態"] == "無法估算":
         st.warning(f"預估成交無法估算：{cov['總件數']} 件進行中案件都還沒有報價。補上報價後才會計入（明細見下方「預估成交」）。")
     if ov["零成交說明"]:

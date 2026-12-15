@@ -329,6 +329,10 @@ def performance(conn, cfg, tid: int, owner: str | None, today: date, key: str):
     period = st.segmented_control("期間", P.PERIODS, default="本月", key=f"{key}_period") or "本月"
     r = P.personal(conn, cfg, tid, owner, today, period)
     st.caption(f"期間：{r['期間']}" + ("（全公司）" if owner is None else f"（{owner}）"))
+    from . import datascope as DS
+    _scope = DS.scope_note(conn, tid)
+    if _scope:
+        (st.warning if DS.including() else st.caption)(_scope)
     cols = st.columns(4)
     cols[0].metric(f"{period}成交", f"{r['成交件數']} 件", f"NT$ {r['成交金額']:,}", delta_color="off",
                    help=P.DEFINITIONS["成交"], border=True)

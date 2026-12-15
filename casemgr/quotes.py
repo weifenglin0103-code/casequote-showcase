@@ -180,6 +180,10 @@ def pending_for(conn, tenant_id: int, approver: str) -> list[dict]:
         role = pending_role(conn, q)
         if role is None or q["created_by"] == approver:
             continue
+        newer = conn.execute("SELECT 1 FROM quotes WHERE case_id=? AND version>? AND status!='作廢'",
+                             (q["case_id"], q["version"])).fetchone()
+        if newer:     # 已有新版本：舊版不再列為待核准（G4 核准清單）
+            continue
         if approver_role_for(conn, tenant_id, q, role) == me["role"]:
             mine.append(dict(q))
     return mine
@@ -238,6 +242,24 @@ def complete_condition(conn, tenant_id: int, cond_id: int, actor: str, note: str
                  (actor, note.strip()[:300], cond_id))
     log_event(conn, tenant_id, q["case_id"], "核准條件完成", actor, version=q["version"], condition=c["text"])
     conn.commit()
+
+
+def status_trail(conn, tenant_id: int, case_id: int) -> list[dict]:
+    """報價狀態異動紀錄（M4-02、G4-08）：每一版的建立、簽核、寄出與客戶回應，附操作者、時間、狀態與理由，
+    用來釐清「待加簽」與「已核准」等狀態在何時、由誰改變。新到舊。"""
+    get_case(conn, tenant_id, case_id)
+    out = []
+    for e in conn.execute("SELECT kind, actor, detail, at FROM events WHERE case_id=? AND (kind LIKE '報價%'"
+                          " OR kind IN ('建立報價版本','客戶回應報價')) ORDER BY id DESC", (case_id,)):
+        try:
+            d = json.loads(e["detail"] or "{}")
+        except ValueError:
+            d = {}
+        out.append({"時間": str(e["at"])[:16], "版本": f"v{d['version']}" if d.get("version") is not None else "",
+                    "動作": e["kind"], "操作者": e["actor"], "關卡": d.get("role") or "",
+                    "異動後狀態": d.get("status") or {"建立報價版本": "待送核", "報價已寄出": "已寄出"}.get(e["kind"], ""),
+                    "理由": d.get("note") or d.get("decision") or ""})
+    return out
 
 
 def approval_history(conn, tenant_id: int, case_id: int) -> list[dict]:

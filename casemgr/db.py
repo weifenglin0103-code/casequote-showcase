@@ -533,7 +533,8 @@ MIGRATIONS = {
               "assist": "TEXT", "priority": "TEXT", "complexity": "INTEGER",     # 協辦（JSON）、優先順序、難度 1–5
               "verify_due": "TEXT", "expected_advance_on": "TEXT", "expected_close_on": "TEXT",
               "budget_status": "TEXT",                                     # 已提供／客戶拒絕透露／尚未決定／要求先報價
-              "pref_channel": "TEXT", "pref_time": "TEXT"},                # 客戶偏好聯絡管道與時段
+              "pref_channel": "TEXT", "pref_time": "TEXT",                 # 客戶偏好聯絡管道與時段
+              "is_test": "INTEGER NOT NULL DEFAULT 0"},                    # 測試案件：不計入正式業績（S4-04）
     "approvals": {"items": "TEXT"},
     "quotes_plan": {},        # 退回時標出要修改的品項代碼（JSON）
 }
