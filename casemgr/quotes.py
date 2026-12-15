@@ -1,7 +1,9 @@
 """報價版本與核准。
 
 - 進入提案後才能建立報價版本；新版本會作廢舊的未寄出版本，改價後必須重新送核。
-- 所有報價需業務主管核准；觸及門檻時另需總經理加簽（先主管、後總經理）。
+- 所有報價需業務主管核准；觸及分級授權規則（金額、低毛利、超額折扣、特殊條款）時另需總經理加簽，多項規則取最高層級。
+- 決定：核准、附條件核准（條件完成前不可寄送）、退回修改、拒絕；業務主管可升級總經理審核。
+- 成本合計為 0 視為成本未填，不能送審；個別品項為 0 會在畫面提醒確認是不適用還是漏填。
 - 核准身分只認試用公司人員名單中「在職且角色相符」的人，不認來信、暱稱或畫面自選身分。
 - 不可核准自己建立的報價（專案負責人決定加入，題目素材未明載）。
 - 業務主管自己建立的報價，「業務主管」那一關暫時改由總經理核准（各公司只有一位業務主管；已列入待企業回覆事項）。
@@ -16,21 +18,30 @@ from typing import Optional
 
 from .cases import CaseError, get_case, get_tenant, log_event
 from .config import Config
-from .pricing import QuoteResult, required_approvals
+from .pricing import QuoteResult
 from .workdays import quote_expiry
 
 OPEN_STATUSES = ("待送核", "待加簽", "已核准", "退回")
 ROLE_ORDER = ["業務主管", "總經理"]
+DECISIONS = ("核准", "附條件核准", "退回", "拒絕", "升級總經理")
+PASSED = ("核准", "附條件核准", "升級總經理")       # 這一關已通過（升級＝主管把決定交給總經理）
 
 
 def save_quote_version(conn, cfg: Config, tenant_id: int, case_id: int, q: QuoteResult,
                        quote_date: date, actor: str, included: Optional[list[str]] = None,
-                       excluded: Optional[list[str]] = None, item_notes: Optional[dict] = None) -> int:
+                       excluded: Optional[list[str]] = None, item_notes: Optional[dict] = None,
+                       special_terms: str = "", payment_terms: str = "", submit_note: str = "") -> int:
+    from . import approval_policy as AP
     case = get_case(conn, tenant_id, case_id)
+    if q.cost <= 0:
+        raise CaseError("成本未填，不能送審（避免把缺漏當成零成本）")
     if case["stage"] not in ("提案", "範圍確認", "議價"):
         raise CaseError("需求確認並進入提案階段後才能建立報價版本")
-    roles = required_approvals(q.margin, q.total_incl_tax,
-                               cfg.common.gm_margin_below, cfg.common.gm_total_incl_tax_at_least)
+    tenant0 = get_tenant(conn, tenant_id)
+    ev = AP.evaluate(conn, cfg, tenant_id, tenant0["industry"], price_ex_tax=q.price_ex_tax,
+                     total_incl_tax=q.total_incl_tax, cost=q.cost, mgmt_fee=q.mgmt_fee,
+                     suggested_ex_tax=q.suggested_ex_tax, special_terms=special_terms)
+    roles = ev["roles"]
     ver = conn.execute("SELECT COALESCE(MAX(version),0)+1 AS v FROM quotes WHERE case_id=?",
                        (case_id,)).fetchone()["v"]
     conn.execute(f"UPDATE quotes SET status='作廢' WHERE case_id=? AND status IN ({','.join('?' * len(OPEN_STATUSES))})",
@@ -47,12 +58,15 @@ def save_quote_version(conn, cfg: Config, tenant_id: int, case_id: int, q: Quote
     quote_no = f"{head}{seq:02d}"
     cur = conn.execute(
         "INSERT INTO quotes (case_id, version, quote_no, quote_date, cost, mgmt_fee, suggested_ex_tax, floor_ex_tax,"
-        " price_ex_tax, total_incl_tax, margin, items, required_roles, included, excluded, created_by)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " price_ex_tax, total_incl_tax, margin, items, required_roles, included, excluded, created_by,"
+        " special_terms, payment_terms, submit_note, approval_reasons)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (case_id, ver, quote_no, quote_date.isoformat(), int(q.cost), int(q.mgmt_fee), int(q.suggested_ex_tax),
          int(q.floor_ex_tax), int(q.price_ex_tax), int(q.total_incl_tax), str(q.margin),
          json.dumps(items, ensure_ascii=False), json.dumps(roles, ensure_ascii=False),
-         json.dumps(included or [], ensure_ascii=False), json.dumps(excluded or [], ensure_ascii=False), actor),
+         json.dumps(included or [], ensure_ascii=False), json.dumps(excluded or [], ensure_ascii=False), actor,
+         special_terms.strip() or None, payment_terms.strip() or None, submit_note.strip() or None,
+         json.dumps(ev["reasons"], ensure_ascii=False)),
     )
     log_event(conn, tenant_id, case_id, "建立報價版本", actor, version=ver, price_ex_tax=int(q.price_ex_tax),
               manual_price=q.manual_price, required_roles=roles)
@@ -86,8 +100,8 @@ def approver_role_for(conn, tenant_id: int, quote, role: str) -> str:
 
 def pending_role(conn, quote) -> Optional[str]:
     """下一個需要核准的角色；全部完成回傳 None。"""
-    done = {r["role"] for r in conn.execute("SELECT role FROM approvals WHERE quote_id=? AND decision='核准'",
-                                            (quote["id"],))}
+    done = {r["role"] for r in conn.execute("SELECT role FROM approvals WHERE quote_id=? AND decision IN (?,?,?)",
+                                            (quote["id"], *PASSED))}
     for role in ROLE_ORDER:
         if role in json.loads(quote["required_roles"]) and role not in done:
             return role
@@ -95,9 +109,13 @@ def pending_role(conn, quote) -> Optional[str]:
 
 
 def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: str = "核准", note: str = "",
-                  items: Optional[list[str]] = None) -> str:
-    """核准或退回。回傳報價的新狀態。"""
+                  items: Optional[list[str]] = None, conditions: Optional[list[str]] = None,
+                  expected_version: Optional[int] = None) -> str:
+    """核准、附條件核准、退回、拒絕或升級總經理。回傳報價的新狀態。
+    expected_version：畫面顯示時的版本；送出時版本或狀態已變就拒絕，避免核准到別的內容。"""
     q = get_quote(conn, tenant_id, quote_id)
+    if expected_version is not None and q["version"] != expected_version:
+        raise CaseError("報價版本已變更，請重新檢視後再決定")
     if q["status"] not in ("待送核", "待加簽"):
         raise CaseError(f"報價狀態為「{q['status']}」，不可核准")
     role = pending_role(conn, q)
@@ -109,10 +127,20 @@ def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: 
     if not _staff_role_ok(conn, tenant_id, approver, need):
         extra = "（業務主管自建的報價，這一關暫由總經理核准）" if need != role else ""
         raise CaseError(f"{approver} 不是本公司在職的「{need}」，不可核准{extra}")
-    if decision not in ("核准", "退回"):
-        raise CaseError("決定只能是核准或退回")
-    if decision == "退回" and not note.strip():
-        raise CaseError("退回需填寫原因")
+    if decision not in DECISIONS:
+        raise CaseError("決定只能是核准、附條件核准、退回、拒絕或升級總經理")
+    if decision in ("退回", "拒絕", "升級總經理") and not note.strip():
+        raise CaseError(f"{decision}需填寫原因")
+    conds = [c.strip() for c in (conditions or []) if c and c.strip()]
+    if decision == "附條件核准" and not conds:
+        raise CaseError("附條件核准需列出條件")
+    if decision == "升級總經理":
+        if role != "業務主管":
+            raise CaseError("只有業務主管這一關可以升級總經理")
+        roles = json.loads(q["required_roles"])
+        if "總經理" not in roles:
+            conn.execute("UPDATE quotes SET required_roles=? WHERE id=?",
+                         (json.dumps(roles + ["總經理"], ensure_ascii=False), quote_id))
     try:
         conn.execute("INSERT INTO approvals (quote_id, role, approver, decision, note, items) VALUES (?,?,?,?,?,?)",
                      (quote_id, role, approver, decision, note or None,
@@ -120,10 +148,13 @@ def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: 
     except sqlite3.IntegrityError:
         conn.rollback()
         raise CaseError("此關卡已有人簽核，請重新整理後再試") from None
-    if decision == "退回":
-        status = "退回"
+    for c in conds:
+        conn.execute("INSERT INTO quote_conditions (quote_id, text, set_by) VALUES (?,?,?)", (quote_id, c[:300], approver))
+    if decision in ("退回", "拒絕"):
+        status = decision
     else:
-        status = "待加簽" if pending_role(conn, q) else "已核准"
+        q2 = conn.execute("SELECT * FROM quotes WHERE id=?", (quote_id,)).fetchone()
+        status = "待加簽" if pending_role(conn, q2) else "已核准"
     # 以原狀態為條件更新，避免兩人同時簽核造成狀態錯亂
     cur = conn.execute("UPDATE quotes SET status=? WHERE id=? AND status=?", (status, quote_id, q["status"]))
     if cur.rowcount != 1:
@@ -165,9 +196,11 @@ def sendable_problems(conn, tenant_id: int, quote_id: int) -> list[str]:
     if q["version"] != latest:
         problems.append("不是最新版本")
     appr = {r["role"]: r for r in conn.execute("SELECT * FROM approvals WHERE quote_id=?", (quote_id,))}
+    for c in open_conditions(conn, quote_id):
+        problems.append(f"核准條件未完成：{c['text']}")
     for role in json.loads(q["required_roles"]):
         a = appr.get(role)
-        if a is None or a["decision"] != "核准":
+        if a is None or a["decision"] not in PASSED:
             problems.append(f"缺少「{role}」核准")
         elif not _staff_role_ok(conn, tenant_id, a["approver"], approver_role_for(conn, tenant_id, q, role)):
             problems.append(f"核准人 {a['approver']} 已不是在職的「{approver_role_for(conn, tenant_id, q, role)}」")
@@ -180,3 +213,37 @@ def sendable_problems(conn, tenant_id: int, quote_id: int) -> list[str]:
 
 def quote_valid_until(cfg: Config, industry: str, quote) -> date:
     return quote_expiry(date.fromisoformat(quote["quote_date"]), cfg.industries[industry].quote_valid_days)
+
+
+def conditions(conn, quote_id: int) -> list[dict]:
+    return [dict(r) for r in conn.execute("SELECT * FROM quote_conditions WHERE quote_id=? ORDER BY id", (quote_id,))]
+
+
+def open_conditions(conn, quote_id: int) -> list[dict]:
+    return [c for c in conditions(conn, quote_id) if not c["done_at"]]
+
+
+def complete_condition(conn, tenant_id: int, cond_id: int, actor: str, note: str) -> None:
+    """負責業務或報價建立人回報條件已完成（附說明）；全部完成後才可寄送。"""
+    c = conn.execute("SELECT * FROM quote_conditions WHERE id=?", (cond_id,)).fetchone()
+    if c is None:
+        raise CaseError("找不到這個條件")
+    q = get_quote(conn, tenant_id, c["quote_id"])
+    case = get_case(conn, tenant_id, q["case_id"])
+    if actor not in (q["created_by"], case["owner"]):
+        raise CaseError("只有報價建立人或負責業務可以回報條件完成")
+    if not note.strip():
+        raise CaseError("請說明條件如何完成")
+    conn.execute("UPDATE quote_conditions SET done_by=?, done_at=datetime('now'), done_note=? WHERE id=?",
+                 (actor, note.strip()[:300], cond_id))
+    log_event(conn, tenant_id, q["case_id"], "核准條件完成", actor, version=q["version"], condition=c["text"])
+    conn.commit()
+
+
+def approval_history(conn, tenant_id: int, case_id: int) -> list[dict]:
+    """同案所有版本的簽核紀錄（新到舊）：誰、哪一版、什麼決定、理由、時間。"""
+    get_case(conn, tenant_id, case_id)
+    return [dict(r) for r in conn.execute(
+        "SELECT q.version AS 版本, a.role AS 關卡, a.approver AS 簽核人, a.decision AS 決定, COALESCE(a.note,'') AS 理由,"
+        " a.at AS 時間 FROM approvals a JOIN quotes q ON q.id=a.quote_id WHERE q.case_id=? ORDER BY a.id DESC",
+        (case_id,))]

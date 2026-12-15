@@ -107,7 +107,11 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
             add(c, "下次跟進", nf, st, c["next_followup_note"] or "業務自排的跟進日",
                 "聯絡客戶後記錄結果，並安排下一次跟進")
         if c["needs_review"]:
-            add(c, "人工核對", "", "待處理", c["review_note"] or "歸案待確認", "確認新舊案、負責業務與窗口")
+            vd = date.fromisoformat(c["verify_due"]) if c["verify_due"] else None
+            st = ("已逾期" if vd < as_of else "今天到期" if vd == as_of else "已排定") if vd else "待處理"
+            add(c, "人工核對", vd or "", st,
+                f"{c['review_note'] or '歸案待確認'}（目前為暫定負責人，正式負責人待主管核對）",
+                "主管確認新舊案與窗口後指定正式負責人" + ("" if vd else "；請先設定核對期限"))
         if not c["contact_email"]:
             add(c, "電話待辦", "", "待處理", "沒有登記信箱，不可寄信", "以電話補齊資料並登記信箱")
     for s in conn.execute("SELECT s.*, c.case_no, c.company_name, c.owner FROM sources s JOIN cases c ON c.id=s.case_id"
@@ -135,6 +139,19 @@ def todo_items(conn, cfg: Config, tenant_id: int, as_of: date) -> list[dict]:
         add(q, "報價核准", "", q["status"], f"報價 v{q['version']} 等待「{pending_role(conn, q)}」核准", "請核准人審閱")
     from .todo_rules import follow_rules
     follow_rules(conn, cfg, tenant_id, as_of, add, out)
+    # 交辦與風險追蹤：進行中算負責人的待辦；已回報待複核算交辦主管的待辦
+    for a in conn.execute("SELECT a.*, c.case_no, c.company_name FROM assignments a JOIN cases c ON c.id=a.case_id"
+                          " WHERE a.tenant_id=? AND a.status!='已結案'", (tenant_id,)):
+        row = {"case_id": a["case_id"], "case_no": a["case_no"], "company_name": a["company_name"]}
+        due = date.fromisoformat(a["due_on"])
+        if a["status"] == "進行中":
+            st = "已逾期" if due < as_of else "今天到期" if due == as_of else "已排定"
+            back = f"（主管退回：{a['review_note']}）" if a["review_note"] else ""
+            add({**row, "owner": a["owner"]}, a["kind"], due, st, f"{a['created_by']}：{a['title']}{back}",
+                "到案件頁回報處理結果")
+        else:
+            add({**row, "owner": a["created_by"]}, f"{a['kind']}待複核", "", "待處理",
+                f"{a['owner']} 已回報：{(a['report'] or '')[:60]}", "接受結案或退回補充")
     return out
 
 

@@ -84,7 +84,11 @@ def stage_funnel(conn, tenant_id: int, owner: Optional[str] = None) -> list[dict
 def _todos(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[str] = None) -> list[dict]:
     from .todos import enrich
     items = todo_items(conn, cfg, tenant_id, as_of)
-    return enrich([t for t in items if owner is None or t["責任人"] == owner], as_of)
+    names = {owner}
+    if owner:
+        from .team import delegated_to
+        names |= set(delegated_to(conn, tenant_id, owner, as_of))    # 請假代理：代理期間一併處理
+    return enrich([t for t in items if owner is None or t["責任人"] in names], as_of)
 
 
 def kpis(conn, cfg: Config, tenant_id: int, as_of: date, owner: Optional[str] = None) -> dict:

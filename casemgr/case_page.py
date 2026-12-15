@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
@@ -66,7 +66,7 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
     tab = st.segmented_control("分頁", TABS, key="case_tab", label_visibility="collapsed") or "總覽"
 
     if tab == "總覽":
-        _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit)
+        _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit, me)
     elif tab == "需求":
         _needs(conn, cfg, tid, case)
     elif tab == "溝通":
@@ -79,7 +79,7 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
         _history(conn, tid, case)
 
 
-def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit):
+def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit, me):
     st.markdown("**待辦**")
     if groups:
         TU.priority_list(conn, tid, actor, groups, today, "cv", "案件頁", can_act=can_edit)
@@ -95,6 +95,8 @@ def _overview(conn, cfg, tid, case, groups, waiting, today, actor, can_edit):
     sc = score_case(conn, cfg, tid, case["id"], today)
     st.markdown(f"**成交機率** {sc['score']}%（{sc['level']}）")
     st.caption("；".join(sc["factors"]))
+    _people(conn, cfg, tid, case, today, me)
+    _assignments(conn, tid, case, today, me)
     if can_edit:
         imp = st.toggle("重要客戶（久未聯絡會提醒關係維護）", value=bool(case["important"]), key=f"imp_{case['id']}")
         if imp != bool(case["important"]):
@@ -248,3 +250,84 @@ def _history(conn, tid, case):
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     else:
         st.caption("尚無紀錄。")
+
+
+def _people(conn, cfg, tid, case, today, me):
+    """案件相關人與分工：建立人、記錄人、暫定／正式負責人、協辦、督導；主管可在這裡完成分派。"""
+    from . import team as TM
+    p = TM.people(conn, tid, case["id"])
+    st.markdown(f"**分工**　:{'green' if p['負責狀態'] == '正式' else 'orange'}-badge[{p['負責狀態']}]")
+    st.dataframe(pd.DataFrame([{"項目": k, "內容": v} for k, v in p.items() if k != "負責狀態" and v]),
+                 width="stretch", hide_index=True)
+    card = TM.case_card(conn, cfg, tid, case, today)
+    st.caption(f"進入「{case['stage']}」{card['進入階段']}，已停留 {card['停留天數']} 天｜最後聯絡 {card['最後聯絡']}"
+               f"｜缺少必填 {len(card['缺少必填'])} 項｜金額 {card['金額']:,}（{card['金額依據']}）"
+               f"｜成交機率 {card['成交機率']}%（{card['機率依據']}）")
+    is_mgr = me["role"] in TM.MANAGER_ROLES
+    if not (is_mgr or me["name"] == case["owner"]):
+        return
+    with st.expander("調整分工" + ("（主管）" if is_mgr else "（預計日期）")):
+        names = [r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務' AND active=1"
+                                                 " ORDER BY name", (tid,))]
+        if is_mgr and p["負責狀態"] != "正式":
+            st.markdown("**完成核對並指定正式負責人**")
+            c1, c2 = st.columns(2)
+            own = c1.selectbox("正式負責人", names, index=names.index(case["owner"]) if case["owner"] in names else 0,
+                               key=f"po_{case['id']}")
+            note = c2.text_input("核對說明", key=f"pon_{case['id']}", placeholder="例如：確認為新案，窗口鄭博文")
+            b1, b2 = st.columns(2)
+            if b1.button("確認正式負責人", key=f"pob_{case['id']}", type="primary"):
+                try:
+                    TM.confirm_owner(conn, tid, case["id"], own, me["name"], me["role"], note)
+                    st.session_state["_flash"] = f"已指定 {own} 為正式負責人"
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
+            vd = b2.date_input("或先設定核對期限", value=today + timedelta(days=2), min_value=today, key=f"pvd_{case['id']}")
+            if b2.button("設定核對期限", key=f"pvb_{case['id']}"):
+                TM.set_verify_due(conn, tid, case["id"], vd, me["name"], me["role"])
+                st.session_state["_flash"] = f"核對期限設為 {vd}"
+                st.rerun()
+        with st.form(f"pd_{case['id']}", border=False):
+            if is_mgr:
+                c1, c2, c3 = st.columns(3)
+                assist = c1.multiselect("協辦", [n for n in names if n != case["owner"]],
+                                        default=[a for a in json.loads(case["assist"] or "[]") if a != case["owner"]])
+                pri = c2.selectbox("優先順序", TM.PRIORITIES, index=TM.PRIORITIES.index(case["priority"] or "中"))
+                cx = c3.selectbox("難度（工作量點數）", list(TM.COMPLEXITY), index=(case["complexity"] or 2) - 1,
+                                  format_func=lambda k: f"{k}｜{TM.COMPLEXITY[k]}")
+            d1, d2 = st.columns(2)
+            adv = d1.date_input("預計推進日", value=date.fromisoformat(case["expected_advance_on"])
+                                if case["expected_advance_on"] else today + timedelta(days=7))
+            cls = d2.date_input("預計成交日", value=date.fromisoformat(case["expected_close_on"])
+                                if case["expected_close_on"] else today + timedelta(days=30))
+            if st.form_submit_button("儲存分工"):
+                try:
+                    if is_mgr:
+                        TM.set_details(conn, tid, case["id"], me["name"], me["role"], assist=assist, priority=pri,
+                                       complexity=cx, expected_advance_on=adv, expected_close_on=cls)
+                    else:
+                        TM.set_details(conn, tid, case["id"], me["name"], me["role"], expected_advance_on=adv,
+                                       expected_close_on=cls)
+                    st.session_state["_flash"] = "已更新分工"
+                    st.rerun()
+                except CaseError as e:
+                    st.error(str(e))
+        hist = TM.owner_history(conn, tid, case["id"])
+        if hist:
+            st.markdown("**負責人異動歷程**")
+            st.dataframe(pd.DataFrame(hist), width="stretch", hide_index=True)
+
+
+def _assignments(conn, tid, case, today, me):
+    from . import assignments as AS
+    from . import manager_pages as MP
+    rows = [a for a in AS.listing(conn, tid, today, open_only=False) if a["case_id"] == case["id"]]
+    is_mgr = me["role"] in AS.MANAGER_ROLES
+    open_rows = [a for a in rows if a["status"] != "已結案"]
+    if open_rows or is_mgr:
+        st.markdown(f"**交辦與風險追蹤**（未結 {len(open_rows)}）")
+    MP.assignment_list(conn, tid, me, today, open_rows, f"ca{case['id']}", is_mgr, me["name"])
+    if is_mgr:
+        with st.expander("要求回報／標記風險"):
+            MP._new_assignment(conn, tid, me, today, f"ca_new_{case['id']}", case["id"])

@@ -1,23 +1,26 @@
 <!doctype html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
-// 保持登入：Streamlit Community Cloud 的代理會濾掉 cookie，伺服器讀不到，
-// 所以由這個看不見的元件在瀏覽器讀出 cq_session 回傳給 App（沒有就回傳空字串）。
+// 登入憑證：Streamlit Community Cloud 的代理會濾掉 cookie，伺服器讀不到，所以由這個看不見的元件在瀏覽器讀出
+// 1) 這個分頁自己的憑證（sessionStorage，每個分頁各一份）2) 保持登入的憑證（cookie，整台瀏覽器共用），回傳給 App。
 (function () {
   function send(type, data) {
     window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: type}, data || {}), "*");
   }
-  function token() {
+  function ok(v) { return /^[A-Za-z0-9_-]{20,200}$/.test(v || "") ? v : ""; }
+  function cookie() {
     var hit = document.cookie.split(";").map(function (c) { return c.trim(); })
       .find(function (c) { return c.indexOf("cq_session=") === 0; });
-    var v = hit ? hit.slice(11) : "";
-    return /^[A-Za-z0-9_-]{20,200}$/.test(v) ? v : "";
+    return ok(hit ? hit.slice(11) : "");
+  }
+  function tab() {
+    try { return ok(window.sessionStorage.getItem("cq_tab")); } catch (e) { return ""; }
   }
   var sent = false;
   window.addEventListener("message", function (e) {
     if (e.data && e.data.type === "streamlit:render" && !sent) {
       sent = true;
-      send("streamlit:setComponentValue", {value: token(), dataType: "json"});
+      send("streamlit:setComponentValue", {value: {tab: tab(), cookie: cookie()}, dataType: "json"});
     }
   });
   send("streamlit:componentReady", {apiVersion: 1});

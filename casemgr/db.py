@@ -280,6 +280,103 @@ CREATE TABLE IF NOT EXISTS quote_templates (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (tenant_id, name)
 );
+-- 附條件核准的條件：全部完成前不可寄送
+CREATE TABLE IF NOT EXISTS quote_conditions (
+    id INTEGER PRIMARY KEY,
+    quote_id INTEGER NOT NULL REFERENCES quotes(id),
+    text TEXT NOT NULL,
+    set_by TEXT NOT NULL,
+    done_by TEXT,
+    done_at TEXT,
+    done_note TEXT
+);
+-- 負責人異動歷程：分派、改派、代理、交接、協辦
+CREATE TABLE IF NOT EXISTS owner_changes (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    kind TEXT NOT NULL,
+    from_owner TEXT,
+    to_owner TEXT,
+    reason TEXT,
+    actor TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 請假代理
+CREATE TABLE IF NOT EXISTS staff_away (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    name TEXT NOT NULL,
+    from_on TEXT NOT NULL,
+    to_on TEXT NOT NULL,
+    delegate TEXT NOT NULL,
+    set_by TEXT NOT NULL
+);
+-- 交辦與風險追蹤：指定負責人、要求與期限；業務回報後由主管接受或退回；逾期的重大風險升級總經理
+CREATE TABLE IF NOT EXISTS assignments (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER REFERENCES cases(id),
+    kind TEXT NOT NULL,            -- 交辦 / 風險
+    title TEXT NOT NULL,
+    detail TEXT,
+    owner TEXT NOT NULL,
+    due_on TEXT NOT NULL,
+    impact INTEGER,                -- 影響金額（風險）
+    status TEXT NOT NULL DEFAULT '進行中',   -- 進行中 / 待複核 / 已結案
+    report TEXT,
+    reported_at TEXT,
+    review_note TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    closed_by TEXT,
+    closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS assignment_log (
+    id INTEGER PRIMARY KEY,
+    assignment_id INTEGER NOT NULL REFERENCES assignments(id),
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    note TEXT,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+-- 業績目標（owner 空白＝團隊）
+CREATE TABLE IF NOT EXISTS sales_targets (
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    month TEXT NOT NULL,           -- YYYY-MM
+    owner TEXT NOT NULL DEFAULT '',
+    amount INTEGER NOT NULL,
+    set_by TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, month, owner)
+);
+-- 收款與開票：每案依合約分期
+CREATE TABLE IF NOT EXISTS billing (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    kind TEXT NOT NULL,            -- 訂金 / 分期 / 尾款
+    amount INTEGER NOT NULL,       -- 含稅應收
+    due_on TEXT NOT NULL,
+    accepted_on TEXT,              -- 交付驗收日（認列營收）
+    invoiced_on TEXT,
+    invoice_no TEXT,
+    received_on TEXT,
+    received_amount INTEGER,
+    note TEXT,
+    created_by TEXT NOT NULL
+);
+-- 週報版本：每次產生都保留，含資料截止時間
+CREATE TABLE IF NOT EXISTS weekly_reports (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    period_start TEXT NOT NULL,
+    period_end TEXT NOT NULL,
+    cutoff TEXT NOT NULL,
+    data TEXT NOT NULL,            -- JSON
+    ai_summary TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 -- 畫面上可調的系統設定（寄信模式、收信信箱開關等）；tenant_id=0 為全系統。密碼類一律留在 Secrets
 CREATE TABLE IF NOT EXISTS app_settings (
     tenant_id INTEGER NOT NULL DEFAULT 0,
@@ -311,7 +408,9 @@ CREATE TABLE IF NOT EXISTS login_attempts (
 # 舊資料庫補欄位（CREATE TABLE IF NOT EXISTS 不會新增欄位）
 MIGRATIONS = {
     "quotes": {"quote_no": "TEXT", "included": "TEXT", "excluded": "TEXT", "sent_on": "TEXT",
-               "replied_on": "TEXT", "customer_decision": "TEXT"},   # 客戶回覆日；客戶要求改價／確認
+               "replied_on": "TEXT", "customer_decision": "TEXT",   # 客戶回覆日；客戶要求改價／確認
+               "special_terms": "TEXT", "payment_terms": "TEXT", "submit_note": "TEXT",  # 特殊條款、付款條件、送審原因
+               "approval_reasons": "TEXT"},                         # 分級授權判斷依據（JSON）
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
               "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
@@ -320,7 +419,10 @@ MIGRATIONS = {
                 "imported_by": "TEXT"},   # 上傳或匯入的人；業務只看得到自己匯入的待歸案來源
     "candidates": {"extractor": "TEXT"},   # 'AI'＝AI 建議值；空白＝規則或人工登錄
     "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT",   # 業務自排的下次跟進日
-              "important": "INTEGER NOT NULL DEFAULT 0"},                  # 重要客戶（關係維護提醒）
+              "important": "INTEGER NOT NULL DEFAULT 0",                   # 重要客戶（關係維護提醒）
+              "created_by": "TEXT", "recorder": "TEXT", "supervisor": "TEXT",  # 資料建立人、記錄人、督導主管
+              "assist": "TEXT", "priority": "TEXT", "complexity": "INTEGER",     # 協辦（JSON）、優先順序、難度 1–5
+              "verify_due": "TEXT", "expected_advance_on": "TEXT", "expected_close_on": "TEXT"},
     "approvals": {"items": "TEXT"},        # 退回時標出要修改的品項代碼（JSON）
 }
 

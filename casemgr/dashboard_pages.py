@@ -89,6 +89,7 @@ def _workbench(conn, cfg, tid, me, today):
                     if c2.button("已讀", key=f"ack_{r['id']}", type="primary"):
                         SV.acknowledge(conn, tid, r["id"], name)
                         st.rerun()
+        st.caption(":blue-badge[統計範圍] 你負責的案件（含代理期間）")
         st.subheader("工作摘要")
         st.caption(f"基準日 {today:%Y-%m-%d}｜點數字查看清單；等待回覆另外計算，不和期限分類重複")
         TU.summary_bar(k["分類"], "wb")
@@ -110,16 +111,21 @@ def _workbench(conn, cfg, tid, me, today):
             _funnel(D.stage_funnel(conn, tid, owner))
         return
 
+    from . import manager_pages as MP
+    from . import team as TM
+    MP.scope_caption(me, None)
     _metrics(k, role)
+    st.caption("點數字查看清單；可疑來信查核、人工核對都計入期限分類（未設期限的列「無期限」），等待回覆另計。")
     TU.summary_bar(k["分類"], "wbm")
+    MP.decisions(conn, cfg, tid, me, today, "wb", limit=6)
     left, right = st.columns([3, 2])
     with left:
-        st.subheader("需決策與重大異常" if role == D.ROLE_GM else "待我處理")
-        pick = [t for t in urgent if role != D.ROLE_GM or t["狀態"] in D.OVERDUE or t["事件"] in ("可疑來信", "報價核准", "歷史異常")]
-        _todo_table(pick, "目前沒有需要處理的異常。")
+        st.subheader("待我處理")
+        _todo_table([t for t in urgent if t["責任人"] in (name, "未指定") or t["事件"] in
+                     ("人工核對", "可疑來信", "交辦待複核", "風險待複核")], "目前沒有需要處理的事項。")
     with right:
         st.subheader("人員工作量")
-        st.dataframe(pd.DataFrame(D.owner_workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
+        st.dataframe(pd.DataFrame(TM.workload(conn, cfg, tid, today)), width="stretch", hide_index=True)
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("各階段漏斗")
@@ -146,16 +152,7 @@ def _workbench(conn, cfg, tid, me, today):
                                                                               min_value=0, max_value=100)})
     else:
         st.caption("目前沒有進行中的案件。")
-    if role in (D.ROLE_MANAGER, D.ROLE_GM):
-        with st.expander("員工帳號與邀請碼" if role == D.ROLE_MANAGER else "主管與業務帳號（邀請碼）"):
-            st.caption("只能替職等在你之下的人員開通或重設密碼；" +
-                       ("業務主管與總經理的帳號由總經理或管理者開通。" if role == D.ROLE_MANAGER else "總經理帳號由管理者開通。"))
-            from .invite_ui import invite_panel
-            invite_panel(conn, {"role": role, "tenant_id": me["tenant_id"], "name": name}, tid, key="mgr_inv")
-            if role == D.ROLE_GM:
-                from .invite_ui import revoke_panel
-                st.divider()
-                revoke_panel(conn, {"role": role, "tenant_id": me["tenant_id"], "name": name}, tid, key="gm_rv")
+    st.caption("員工帳號、邀請碼、業績目標與異動紀錄已移到「管理中心」。")
     with st.expander("每日到期提醒"):
         items = due_items(conn, cfg, tid, today)
         st.caption("每天由排程（npm run reminders）寄給負責業務，並寄彙總給業務主管；週末與假日不寄，"
@@ -188,6 +185,10 @@ def _board(conn, cfg, tid, me, today):
     mine = _mine_toggle(me, "只看我的案件")
     cols = D.board(conn, cfg, tid, today, me["name"] if mine else None)
     show_lost = st.checkbox("顯示未成交", value=False)
+    from . import team as TM
+    is_mgr = me["role"] in TM.MANAGER_ROLES
+    crow = {r["id"]: r for r in conn.execute("SELECT * FROM cases WHERE tenant_id=?", (tid,))}
+    TU.flash()
     stages = STAGES + ([LOST] if show_lost else [])
     TU.scroll_target()
     for col, stage in zip(st.columns(len(stages)), stages):
@@ -198,6 +199,13 @@ def _board(conn, cfg, tid, me, today):
                 flag = ":red-badge[逾期] " if c["逾期"] else ""
                 st.markdown(f"{flag}**{safe_text(c['案號'])}**  \n{safe_text(c['客戶'])}")
                 st.caption(f"{safe_text(c['負責人'])}" + (f"｜下次聯絡 {c['下次跟進']}" if c["下次跟進"] else ""))
+                cd = TM.case_card(conn, cfg, tid, crow[c["id"]], today)
+                st.caption(f"停留 {cd['停留天數']} 天（{cd['進入階段']} 起）｜最後聯絡 {cd['最後聯絡']}"
+                           + (f"｜缺 {len(cd['缺少必填'])} 項必填" if cd["缺少必填"] else "")
+                           + (f"｜預計推進 {cd['預計推進日']}" if cd["預計推進日"] else "")
+                           + (f"｜{cd['負責狀態']}負責人" if cd["負責狀態"] != "正式" else ""))
+                if cd["金額"]:
+                    st.caption(f"金額 {cd['金額']:,}（{cd['金額依據']}）｜成交機率 {cd['成交機率']}%")
                 p = c["primary"]
                 if p:
                     for t in c["items"][:3]:
@@ -216,6 +224,38 @@ def _board(conn, cfg, tid, me, today):
                 else:
                     st.button("開啟案件", key=f"bd_{c['id']}", width="stretch", type="tertiary",
                               on_click=TU.open_case, args=(c["id"], "總覽", "案件看板"))
+                if is_mgr:
+                    _board_actions(conn, cfg, tid, me, today, c)
+
+
+def _board_actions(conn, cfg, tid, me, today, c):
+    """主管在看板上直接要求回報、標記風險或重新分派。"""
+    from . import todo_ui as TU
+    from . import supervision as SV
+    from . import team as TM
+    from .cases import CaseError
+    with st.popover("主管動作", width="stretch"):
+        st.button("要求回報（建立交辦）", key=f"ba_rq_{c['id']}", width="stretch",
+                  on_click=TU.open_case, args=(c["id"], "總覽", "案件看板"))
+        why = st.text_input("風險原因", key=f"ba_rk_{c['id']}")
+        if st.button("標記高風險", key=f"ba_rkb_{c['id']}", width="stretch"):
+            try:
+                SV.set_flag(conn, tid, c["id"], True, why, me["name"], me["role"])
+                st.session_state["_flash"] = f"已標記 {c['案號']} 為高風險"
+                st.rerun()
+            except CaseError as e:
+                st.error(str(e))
+        names = [r["name"] for r in conn.execute("SELECT name FROM staff WHERE tenant_id=? AND role='業務' AND active=1"
+                                                 " ORDER BY name", (tid,))]
+        to = st.selectbox("重新分派給", names, key=f"ba_to_{c['id']}")
+        r2 = st.text_input("分派原因", key=f"ba_why_{c['id']}")
+        if st.button("重新分派", key=f"ba_asb_{c['id']}", width="stretch"):
+            try:
+                n = TM.assign(conn, tid, [c["id"]], to, me["name"], me["role"], r2)
+                st.session_state["_flash"] = f"已分派給 {to}" if n else "負責人沒有變更"
+                st.rerun()
+            except CaseError as e:
+                st.error(str(e))
 
 
 def _customers(conn, tid, me):

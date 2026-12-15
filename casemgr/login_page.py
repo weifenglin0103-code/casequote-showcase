@@ -53,8 +53,9 @@ def _go(view: str) -> None:
 def render(conn, tenants: list[dict]) -> None:
     """企業員工登入與申請：一張卡片，左側品牌、右側表單。"""
     view = st.session_state.get(_VIEW, "login")
-    if st.session_state.pop("_clear_cookie", False):      # 剛登出：清掉這台裝置的保持登入
+    if st.session_state.pop("_clear_cookie", False):      # 剛登出：清掉這台裝置的保持登入與這個分頁的憑證
         set_cookie("", 0)
+        set_tab_token("")
     st.markdown(_ENTRY_STYLE, unsafe_allow_html=True)
     with st.container(key="auth_entry"):
         flash = st.session_state.pop(_FLASH, None)
@@ -83,6 +84,33 @@ def _home(register_open: bool) -> None:
 
 
 _reader = None
+
+
+def read_tokens() -> Optional[dict]:
+    """讀這個分頁的憑證（sessionStorage）與保持登入的 cookie。回傳 None＝瀏覽器端還沒回報。"""
+    import os
+
+    import streamlit.components.v1 as components
+    global _reader
+    if _reader is None:
+        _reader = components.declare_component(
+            "cq_cookie_reader", path=os.path.join(os.path.dirname(__file__), "cookie_reader"))
+    val = _reader(key="cq_cookie_reader", default=None)
+    if isinstance(val, dict):
+        return {"tab": val.get("tab") or "", "cookie": val.get("cookie") or ""}
+    if isinstance(val, str):            # 舊版元件
+        return {"tab": "", "cookie": val}
+    return None
+
+
+def set_tab_token(token: str) -> None:
+    """把分頁憑證寫進這個分頁的 sessionStorage（空字串＝清掉）。"""
+    from .ui import run_js
+    if token and not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", token):
+        return
+    js = (f"w.sessionStorage.setItem('cq_tab','{token}');" if token else "w.sessionStorage.removeItem('cq_tab');")
+    run_js("<script>(function(){try{var w=(window.frameElement&&window.parent)?window.parent:window;" + js
+           + "}catch(e){}})();</script>")
 
 
 def read_cookie() -> Optional[str]:
@@ -116,12 +144,34 @@ def set_cookie(token: str, max_age: int) -> None:
 
 
 def _remember(conn, user: dict, keep: bool) -> None:
+    """登入成功：這個分頁一定發一組分頁憑證；勾保持登入才另外寫 cookie。"""
+    st.session_state["_set_tab"] = R.issue(conn, user["id"])
+    st.session_state.pop("_offer", None)
     if keep:
         st.session_state["_set_cookie"] = R.issue(conn, user["id"])
 
 
+def _continue_as(conn) -> None:
+    """這台裝置保持登入的帳號：新分頁要按一下確認才會使用，不會自動套用。"""
+    offer = st.session_state.get("_offer")
+    if not offer:
+        return
+    u = offer["user"]
+    with st.container(border=True):
+        st.markdown(f"這台裝置保持登入的帳號：**{u['name']}**（{u['role']}）")
+        st.caption("每個分頁各自登入。按下繼續後只套用在這個分頁；要用其他帳號請在下方登入。")
+        if st.button(f"以 {u['name']} 身分繼續", type="primary", width="stretch", key="continue_as"):
+            u2 = R.resume(conn, offer["cookie"])
+            if u2:
+                st.session_state["_set_tab"] = R.issue(conn, u2["id"])
+                st.session_state["user"] = u2
+            st.session_state.pop("_offer", None)
+            st.rerun()
+
+
 def _login(conn, tenants: list[dict], register_open: bool) -> None:
     st.header("登入")
+    _continue_as(conn)
     st.caption("請輸入公司信箱與密碼。首次使用或忘記密碼，請向管理者或業務主管索取邀請碼，"
                "再用下方「使用邀請碼」自行設定密碼。連續輸錯多次會暫時鎖定。")
     with st.form("login", border=False):

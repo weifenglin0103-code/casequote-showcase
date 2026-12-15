@@ -1,7 +1,7 @@
 """Employee portal and case management workspace."""
 import json
 import os
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
@@ -16,7 +16,7 @@ from casemgr import dashboard_pages, login_page
 from casemgr import todo_ui as TU
 from casemgr import workdate as WD
 from casemgr.config import CONFIG_DIR, load_config, pending_items
-from casemgr.pricing import PricingError, budget_position, calculate_quote, required_approvals
+from casemgr.pricing import PricingError, budget_position, calculate_quote
 from casemgr.backup import make_backup
 from casemgr.costing import addon_items, case_items, case_scope, confirmed_values, item_descriptions
 from casemgr.history import FIELDS as HIST_FIELDS, import_history, load_mapping, mark_anomaly_fixed, read_sheet, save_mapping
@@ -48,24 +48,44 @@ ADMIN_HASH = secret("CASEMGR_ADMIN_PASSWORD_HASH")
 # 所有功能都要登入：只看得到自己公司的資料，所有操作都記在登入者名下（建立者、確認者、核准者）
 from casemgr import remember as R
 if "user" not in st.session_state and not st.session_state.get("_cookie_checked"):
-    _tok = login_page.read_cookie()          # 重新整理後：用保持登入的 cookie 恢復登入
-    if _tok is not None:
+    _toks = login_page.read_tokens()          # 這個分頁自己的憑證；保持登入的 cookie 只提供「以某某身分繼續」
+    if _toks is not None:
         st.session_state["_cookie_checked"] = True
-        _u = R.resume(conn, _tok)
+        _u = R.resume(conn, _toks["tab"]) if _toks["tab"] else None
         if _u:
             st.session_state["user"] = _u
-            st.session_state["_cookie_token"] = _tok
+            st.session_state["_tab_token"] = _toks["tab"]
+        elif _toks["cookie"]:
+            _c = R.resume(conn, _toks["cookie"])
+            if _c:
+                st.session_state["_offer"] = {"user": _c, "cookie": _toks["cookie"]}
+                st.session_state["_cookie_token"] = _toks["cookie"]
 me = A.current_user(conn, st.session_state.get("user"))
+# 身分核對：這個分頁的憑證被登出、改密碼、停用或換成別的帳號時，停止所有操作並要求重新登入
+if me and st.session_state.get("_tab_token") and not R.check(conn, st.session_state["_tab_token"], me["id"]):
+    _lost = me["name"]
+    for k in list(st.session_state):
+        del st.session_state[k]
+    st.session_state[login_page._FLASH] = f"{_lost} 的登入已失效（可能已登出、改密碼或停用），未完成的操作已停止，請重新登入。"
+    st.session_state["_cookie_checked"] = True
+    me = None
 tenant = next((t for t in tenants if me and t["id"] == me["tenant_id"]), None)
 if tenant is None:
     if "user" in st.session_state:   # 登入已失效（停用、離職）：清掉畫面上殘留的資料
         for k in list(st.session_state):
-            del st.session_state[k]
+            if k not in (login_page._FLASH,):
+                del st.session_state[k]
     login_page.render(conn, tenants)
     st.stop()
 if "_set_cookie" in st.session_state:       # 剛登入且勾了保持登入：寫入 cookie
     st.session_state["_cookie_token"] = st.session_state.pop("_set_cookie")
     login_page.set_cookie(st.session_state["_cookie_token"], R.DAYS * 86400)
+if "_set_tab" in st.session_state:          # 剛登入：寫入這個分頁的憑證
+    st.session_state["_tab_token"] = st.session_state.pop("_set_tab")
+    login_page.set_tab_token(st.session_state["_tab_token"])
+elif not st.session_state.get("_tab_token"):  # 更新前就登入的分頁：補發分頁憑證
+    st.session_state["_tab_token"] = R.issue(conn, me["id"])
+    login_page.set_tab_token(st.session_state["_tab_token"])
 TID = tenant["id"]
 ACTOR = me["name"]
 n_mine = len(pending_for(conn, TID, me["name"]))
@@ -97,9 +117,26 @@ WORKSPACE = {
 # 業務只看自己負責的案件；全公司總覽、週報與資料、設定類頁面只給業務主管與總經理
 IS_SALES = me["role"] not in ("業務主管", "總經理")
 MANAGER_ONLY = {"案件總覽", "主管週報", "歷史匯入", "設定管理", "異動紀錄"}
+from casemgr import manager_pages as MP
 if IS_SALES:
     WORKSPACE = {sec: {n: v for n, v in pages.items() if n not in MANAGER_ONLY} for sec, pages in WORKSPACE.items()}
     WORKSPACE = {sec: pages for sec, pages in WORKSPACE.items() if pages}
+else:
+    _ALL = {n: v for pages in WORKSPACE.values() for n, v in pages.items()} | MP.PAGES
+    _ALL["主管週報"] = ("bar_chart", "本期與上期比較、重大案件、個人產出、退件與折扣、未完成交辦、下週預計成交；可存版本與下載 PDF／Excel。")
+    if me["role"] == "總經理":         # 總經理：經營總覽、核准中心、風險、案件、客戶、團隊、財務、週報；帳號與紀錄集中在管理中心
+        _ORDER = {"經營": ["經營總覽", "核准與寄送", "風險與交辦"],
+                  "案件與客戶": ["案件看板", "案件頁", "案件總覽", "客戶主檔", "行事曆與甘特圖", "待辦與期限"],
+                  "團隊與財務": ["團隊", "財務收款", "主管週報"],
+                  "案件作業": ["工作台", "需求確認與補件", "資料摘要", "報價試算", "登錄單筆來源"],
+                  "資料與設定": ["管理中心", "批次匯入與歸案", "歷史匯入", "設定管理"]}
+    else:
+        _ORDER = {"我的工作": ["工作台", "案件看板", "客戶主檔", "行事曆與甘特圖"],
+                  "管理": ["經營總覽", "風險與交辦", "團隊", "財務收款", "主管週報"],
+                  "案件與報價": ["案件頁", "案件總覽", "登錄單筆來源", "需求確認與補件", "資料摘要", "報價試算", "核准與寄送"],
+                  "追蹤": ["待辦與期限"],
+                  "資料與設定": ["管理中心", "批次匯入與歸案", "歷史匯入", "設定管理"]}
+    WORKSPACE = {sec: {n: _ALL[n] for n in names} for sec, names in _ORDER.items()}
 
 GEMINI_KEY = secret("GEMINI_API_KEY")
 GEMINI_MODEL = secret("GEMINI_MODEL") or "gemini-3.8-flash"
@@ -166,9 +203,10 @@ def focus_case(case_id):
 
 WORK_TODAY = WD.work_today(conn, CFG)
 DEMO_DATE = WD.is_demo(conn, CFG)
-page = st.session_state.get("workspace_page", "工作台")
+_HOME = "經營總覽" if me["role"] == "總經理" else "工作台"
+page = st.session_state.get("workspace_page", _HOME)
 if not any(page in pages for pages in WORKSPACE.values()):
-    page = st.session_state["workspace_page"] = "工作台"
+    page = st.session_state["workspace_page"] = _HOME
 with st.sidebar:
     st.title("千早數位")
     st.caption("案件與報價管理")
@@ -217,6 +255,7 @@ with st.sidebar:
     if st.button("登出", icon=":material/logout:", type="tertiary"):
         C.log_event(conn, TID, None, "登出", me["name"])
         conn.commit()
+        R.revoke(conn, st.session_state.get("_tab_token"))
         R.revoke(conn, st.session_state.get("_cookie_token"))
         for key in list(st.session_state):
             del st.session_state[key]
@@ -298,6 +337,12 @@ if not st.session_state.get(_auto_key):
 # ---------- 工作台、看板、客戶主檔、行事曆與甘特圖 ----------
 if page in dashboard_pages.PAGES:
     dashboard_pages.render(page, conn, CFG, TID, me, today)
+    st.stop()
+
+# ---------- 管理頁 ----------
+if page in MP.PAGES:
+    {"經營總覽": MP.overview_page, "風險與交辦": MP.risks_page, "團隊": MP.team_page, "財務收款": MP.finance_page,
+     "管理中心": MP.admin_center}[page](conn, CFG, TID, me, today)
     st.stop()
 
 # ---------- 案件頁 ----------
@@ -971,7 +1016,21 @@ elif page == "報價試算":
         for col, (k, v) in zip(m, [("成本", q.cost), ("管理費", q.mgmt_fee), ("未稅建議", q.suggested_ex_tax),
                                    ("未稅底價", q.floor_ex_tax), ("採用未稅", q.price_ex_tax), ("含稅總價", q.total_incl_tax)]):
             col.metric(k, f"{v:,}")
-        st.write(f"毛利率：**{q.margin:.2%}**　所需核准：**{'、'.join(required_approvals(q.margin, q.total_incl_tax, CFG.common.gm_margin_below, CFG.common.gm_total_incl_tax_at_least))}**")
+        from casemgr import approval_policy as _AP
+        _t1, _t2 = st.columns(2)
+        _special = _t1.text_input("特殊條款（有填會送總經理）", key=f"spt_{case['id']}", **keep(f"spt_{case['id']}"))
+        _pay = _t2.text_input("付款條件", key=f"pay_{case['id']}", placeholder="例如：簽約付 30%，驗收後 70%",
+                              **keep(f"pay_{case['id']}"))
+        _ev = _AP.evaluate(conn, CFG, TID, case["industry"] if "industry" in case.keys() else tenant["industry"],
+                           price_ex_tax=q.price_ex_tax, total_incl_tax=q.total_incl_tax, cost=q.cost, mgmt_fee=q.mgmt_fee,
+                           suggested_ex_tax=q.suggested_ex_tax, special_terms=_special)
+        st.write(f"毛利率：**{q.margin:.2%}**（公司標準 {_ev['standard']['標準毛利率']:.0%}）　所需核准：**{'、'.join(_ev['roles'])}**")
+        for _r in _ev["reasons"][1:]:
+            (st.warning if _r["層級"] == "總經理" else st.info)(f"{_r['規則']}：{_r['說明']}" +
+                                                               ("（送總經理）" if _r["層級"] == "總經理" else ""))
+        _zero = _AP.missing_costs(q.items)
+        if _zero:
+            st.caption("金額為 0 的品項：" + "、".join(_zero) + "。若是不適用可忽略；若是成本漏填，請補上再送審。")
         if budget:
             label, diff = budget_position(budget, q)
             (st.error if label == "預算低於底價" else st.info)(f"{label}：差額 {diff:,} 元")
@@ -1001,12 +1060,15 @@ elif page == "報價試算":
             _still = [c for c in _rej["items"] if c in {r["代碼"] for r in _rows}]
             if _still:
                 st.caption("被退回的品項：" + "、".join(_rej["labels"]) + "（請確認已修改金額或說明）")
+        _submit = st.text_input("送審原因（給主管看，例如為何折讓或低於標準）", key=f"sbn_{case['id']}",
+                                **keep(f"sbn_{case['id']}"))
         b1, b2 = st.columns([1, 1])
         if b1.button("建立報價版本", type="primary"):
             try:
                 save_quote_version(conn, CFG, TID, case["id"], q, today, ACTOR,
                                    [x.strip() for x in inc.splitlines() if x.strip()],
-                                   [x.strip() for x in exc.splitlines() if x.strip()], _notes_all)
+                                   [x.strip() for x in exc.splitlines() if x.strip()], _notes_all,
+                                   special_terms=_special, payment_terms=_pay, submit_note=_submit)
                 QT.clear_draft(conn, case["id"], ACTOR)
                 st.session_state.pop(seed_key + "_from", None)
                 st.success("已建立，狀態：待送核。請到「核准與寄送」送主管核准。")
@@ -1035,6 +1097,47 @@ elif page == "報價試算":
 
 # ---------- 核准與寄送 ----------
 elif page == "核准與寄送":
+    def _show_review(q, roles):
+        """審核摘要：客戶、負責人、總額、成本、毛利、折扣、付款條件、效期、送審原因、主管意見、前版差異、歷史。"""
+        from casemgr import approval_policy as AP
+        from casemgr import quote_tools as QT
+        from casemgr.quotes import approval_history, quote_valid_until
+        cs = conn.execute("SELECT * FROM cases WHERE id=?", (q["case_id"],)).fetchone()
+        base = int(q["cost"]) + int(q["mgmt_fee"])
+        disc = (int(q["suggested_ex_tax"]) - int(q["price_ex_tax"])) / int(q["suggested_ex_tax"]) * 100 if int(q["suggested_ex_tax"]) else 0
+        summary = {"客戶": cs["company_name"], "案名／案號": cs["case_no"], "負責人": cs["owner"] or "未指派",
+                   "版本": f"v{q['version']}（{q['created_by']} 建立）", "未稅": f"{q['price_ex_tax']:,}",
+                   "含稅總額": f"{q['total_incl_tax']:,}", "成本＋管理費": f"{base:,}",
+                   "毛利": f"{int(q['price_ex_tax']) - base:,}（{float(q['margin']):.1%}）",
+                   "較建議價折讓": f"{disc:.1f}%", "付款條件": q["payment_terms"] or "未填",
+                   "特殊條款": q["special_terms"] or "無", "效期至": quote_valid_until(CFG, tenant["industry"], q).isoformat(),
+                   "需核准": roles, "送審原因": q["submit_note"] or "未填"}
+        st.dataframe(pd.DataFrame([{"項目": k, "內容": v} for k, v in summary.items()]), width="stretch", hide_index=True)
+        reasons = AP.quote_reasons(q)
+        for r in reasons:
+            if r["層級"] == "總經理":
+                st.warning(f"升級總經理：{r['規則']}｜{r['說明']}")
+            elif r["層級"] == "提示":
+                st.info(f"{r['規則']}：{r['說明']}")
+        if int(q["cost"]) <= 0:
+            st.error("成本缺漏：不可當成零成本核准")
+        appr = conn.execute("SELECT role AS 關卡, approver AS 簽核人, decision AS 決定, COALESCE(note,'') AS 意見, at AS 時間"
+                            " FROM approvals WHERE quote_id=?", (q["id"],)).fetchall()
+        if appr:
+            st.markdown("**本版簽核（含主管意見）**")
+            st.dataframe(pd.DataFrame([dict(a) for a in appr]), width="stretch", hide_index=True)
+        prev = conn.execute("SELECT id FROM quotes WHERE case_id=? AND version<? ORDER BY version DESC LIMIT 1",
+                            (q["case_id"], q["version"])).fetchone()
+        if prev:
+            with st.expander("與前一版差異"):
+                d = QT.diff(conn, TID, prev["id"], q["id"])
+                st.dataframe(pd.DataFrame(d["items"]), width="stretch", hide_index=True)
+                st.dataframe(pd.DataFrame(d["totals"]), width="stretch", hide_index=True)
+        hist = [h for h in approval_history(conn, TID, q["case_id"]) if h["版本"] != q["version"]]
+        if hist:
+            with st.expander(f"歷史簽核與退件原因 · {len(hist)}"):
+                st.dataframe(pd.DataFrame(hist), width="stretch", hide_index=True)
+
     st.caption(f"以 {me['name']}／{me['role']} 身分操作。核准只認登入者在人員名單中的在職角色，且不可核准自己建立的報價。")
     mine = {p["id"] for p in pending_for(conn, TID, me["name"])}
     qs = conn.execute("SELECT q.*, c.case_no, c.company_name FROM quotes q JOIN cases c ON c.id=q.case_id"
@@ -1046,10 +1149,7 @@ elif page == "核准與寄送":
         roles = "、".join(json.loads(q["required_roles"]))
         with st.expander(safe_text(f"{q['quote_no'] or ''}　{q['company_name']}　未稅 {q['price_ex_tax']:,}　{q['status']}"),
                          expanded=q["status"] in ("待送核", "待加簽", "已核准")):
-            st.write(f"毛利率 {float(q['margin']):.2%}，底價 {q['floor_ex_tax']:,}，含稅 {q['total_incl_tax']:,}，需核准：{roles}")
-            appr = conn.execute("SELECT role, approver, decision, note, at FROM approvals WHERE quote_id=?", (q["id"],)).fetchall()
-            if appr:
-                st.table(pd.DataFrame([dict(a) for a in appr]))
+            _show_review(q, roles)
             if q["status"] in ("待送核", "待加簽"):
                 stage = pending_role(conn, q)
                 need = approver_role_for(conn, TID, q, stage)
@@ -1057,16 +1157,27 @@ elif page == "核准與寄送":
                 if q["id"] not in mine:
                     st.caption("目前不是輪到你簽核" + ("（自己建立的報價需由他人核准）" if q["created_by"] == ACTOR else "") + "。")
                 else:
-                    note = st.text_input("意見（退回必填）", key=f"an{q['id']}", **keep(f"an{q['id']}"))
-                    _its = json.loads(q["items"] or "[]")
-                    flag = st.multiselect("退回時標出要修改的品項（業務在報價頁會看到）", [i["code"] for i in _its],
-                                          format_func=lambda c: next((safe_text(i["label"]) for i in _its
-                                                                      if i["code"] == c), c), key=f"af{q['id']}")
-                    a1, a2 = st.columns(2)
-                    for col, dec in ((a1, "核准"), (a2, "退回")):
-                        if col.button(dec, key=f"a{dec}{q['id']}"):
+                    _decs = ["核准", "附條件核准", "退回", "拒絕"] + (["升級總經理"] if stage == "業務主管" and need == "業務主管" else [])
+                    dec = st.radio("決定", _decs, horizontal=True, key=f"ad{q['id']}")
+                    note = st.text_input("理由（退回、拒絕、升級必填）", key=f"an{q['id']}", **keep(f"an{q['id']}"))
+                    conds, flag = [], []
+                    if dec == "附條件核准":
+                        conds = st.text_area("條件（一行一項；全部完成前不可寄送）", key=f"ac{q['id']}").splitlines()
+                    if dec == "退回":
+                        _its = json.loads(q["items"] or "[]")
+                        flag = st.multiselect("標出要修改的品項（業務在報價頁會看到）", [i["code"] for i in _its],
+                                              format_func=lambda c: next((safe_text(i["label"]) for i in _its
+                                                                          if i["code"] == c), c), key=f"af{q['id']}")
+                    st.caption(f"送出前會再次核對：登入者 {ACTOR}（{me['role']}）、報價 v{q['version']}。")
+                    if st.button(f"送出：{dec}", key=f"ago{q['id']}", type="primary"):
+                        _who = A.current_user(conn, st.session_state.get("user"))
+                        if (not _who or _who["name"] != ACTOR or not R.check(conn, st.session_state.get("_tab_token"), _who["id"])):
+                            st.error("登入身分已改變或失效，已停止送出，請重新登入後再確認。")
+                        else:
                             try:
-                                approve_quote(conn, TID, q["id"], ACTOR, dec, note, items=flag); st.rerun()
+                                approve_quote(conn, TID, q["id"], ACTOR, dec, note, items=flag, conditions=conds,
+                                              expected_version=q["version"])
+                                st.rerun()
                             except C.CaseError as e:
                                 st.error(str(e))
             try:
@@ -1082,6 +1193,20 @@ elif page == "核准與寄送":
                 st.warning(f"無法產生報價單：{e}")
             if q["status"] != "作廢" and st.button("試寄報價到測試信箱", key=f"tq{q['id']}"):
                 show_trial(trial_quote, conn, CFG, MAIL, TID, q["id"], ACTOR)
+            from casemgr.quotes import complete_condition, conditions as _conds
+            for _c in _conds(conn, q["id"]):
+                if _c["done_at"]:
+                    st.caption(f"✓ 條件：{safe_text(_c['text'])}（{_c['done_by']} 完成：{safe_text(_c['done_note'] or '')}）")
+                else:
+                    st.warning(f"核准條件未完成：{_c['text']}（{_c['set_by']} 設定）")
+                    if ACTOR in (q["created_by"], conn.execute("SELECT owner FROM cases WHERE id=?", (q["case_id"],)).fetchone()[0]):
+                        _n = st.text_input("如何完成", key=f"cd{_c['id']}")
+                        if st.button("回報條件已完成", key=f"cdb{_c['id']}"):
+                            try:
+                                complete_condition(conn, TID, _c["id"], ACTOR, _n)
+                                st.rerun()
+                            except C.CaseError as e:
+                                st.error(str(e))
             if q["status"] == "已核准":
                 probs = sendable_problems(conn, TID, q["id"])
                 if probs:
@@ -1431,36 +1556,22 @@ elif page == "待辦與期限":
 
 # ---------- 主管週報 ----------
 elif page == "主管週報":
-    c1, c2 = st.columns(2)
-    start = c1.date_input("統計起日", value=today - timedelta(days=6))
-    end = c2.date_input("統計迄日（含當日）", value=today)
-    if start > end:
-        st.error("統計起日須早於或等於迄日。")
-        st.stop()
-    r = weekly_report(conn, CFG, TID, start, end)
-    for column, (label, value) in zip(st.columns(4), [
-        ("新進案件", len(r["new_cases"])),
-        ("已寄報價", r["sent_count"]),
-        ("歷史已寄", r["hist_count"]),
-        ("待核准", len(r["pending_approvals"])),
-    ]):
-        column.metric(label, value, border=True)
-    html = render_report_html(r)
-    b1, b2 = st.columns(2)
-    b1.download_button("下載 HTML", html.encode("utf-8"), f"weekly-{start}_{end}.html", "text/html")
-    if b1.button("試寄週報到測試信箱"):
-        from casemgr.mailer import Attachment as _Att
-        show_trial(trial_text, conn, MAIL, TID, None, "週報", f"{r['tenant']} 主管週報 {r['start']}～{r['end']}",
-                   f"主管週報（{r['start']}～{r['end']}），詳見附件。", ACTOR, ["（業務主管）"],
-                   _Att(f"weekly-{r['start']}_{r['end']}.html", html.encode("utf-8"), "text/html"))
-    if b2.button("寄給業務主管"):
-        try:
-            res = send_weekly_report(conn, CFG, MAIL, TID, start, end, ACTOR)
-            st.info(f"寄送結果：{res['status']} {res.get('note') or res.get('error') or ''}")
-        except C.CaseError as e:
-            st.error(str(e))
-    st.subheader("週報明細")
-    st.components.v1.html(html, height=700, scrolling=True)
+    def _legacy(start, end):
+        r = weekly_report(conn, CFG, TID, start, end)
+        html = render_report_html(r)
+        b1, b2 = st.columns(2)
+        if b1.button("試寄週報到測試信箱"):
+            from casemgr.mailer import Attachment as _Att
+            show_trial(trial_text, conn, MAIL, TID, None, "週報", f"{r['tenant']} 主管週報 {r['start']}～{r['end']}",
+                       f"主管週報（{r['start']}～{r['end']}），詳見附件。", ACTOR, ["（業務主管）"],
+                       _Att(f"weekly-{r['start']}_{r['end']}.html", html.encode("utf-8"), "text/html"))
+        if b2.button("寄給業務主管"):
+            try:
+                res = send_weekly_report(conn, CFG, MAIL, TID, start, end, ACTOR)
+                st.info(f"寄送結果：{res['status']} {res.get('note') or res.get('error') or ''}")
+            except C.CaseError as e:
+                st.error(str(e))
+    MP.weekly_page(conn, CFG, TID, me, today, GEMINI_KEY, GEMINI_MODEL, _legacy)
 
 # ---------- 異動紀錄 ----------
 else:
