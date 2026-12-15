@@ -155,6 +155,8 @@ def test_ui_pages_render(tmp_path, monkeypatch):
     _, cid = proposal(c, "測試｜介面")
     _, cid2 = proposal(c, "正式介面")
     q = quote(c, tid, cid2)
+    approve_all(c, tid, q)                     # 核准後才會出現寄送前檢查
+    quote(c, tid, cid)                         # 待核准的測試報價
     pw = "Pw-round4-check!"
     for name, user in (("業務B", "sales.b"), ("主管B", "mgr.b")):
         sid = c.execute("SELECT id FROM staff WHERE tenant_id=? AND name=?", (tid, name)).fetchone()["id"]
@@ -163,8 +165,8 @@ def test_ui_pages_render(tmp_path, monkeypatch):
     c.commit()
     st.cache_resource.clear()
     try:
-        for user, pages in (("sales.b", ["工作台", "案件頁", "報價試算", "核准與寄送"]),
-                            ("mgr.b", ["工作台", "核准與寄送", "經營總覽"])):
+        for user, pages in (("sales.b", ["工作台", "案件頁", "需求確認與補件", "報價試算", "核准與寄送", "案件總覽"]),
+                            ("mgr.b", ["工作台", "核准與寄送", "經營總覽", "案件總覽", "案件頁"])):
             at = AppTest.from_file(str(Path(__file__).resolve().parent.parent / "app.py"), default_timeout=90)
             at.run()
             entry = next((b for b in at.button if b.label == "員工登入"), None)
@@ -182,6 +184,8 @@ def test_ui_pages_render(tmp_path, monkeypatch):
                     continue
                 btn.click().run()
                 assert not at.exception, (user, p, at.exception)
+                if user == "sales.b" and p == "核准與寄送":
+                    assert any("寄送前檢查" in str(m.value) for m in at.markdown)
             tog = next(t for t in at.toggle if t.key == "include_test_data")
             tog.set_value(True).run()
             assert not at.exception

@@ -215,6 +215,41 @@ def sendable_problems(conn, tenant_id: int, quote_id: int) -> list[str]:
     return problems
 
 
+def send_checklist(conn, cfg: Config, tenant_id: int, quote_id: int, as_of: date, mail_mode: str = "dryrun",
+                   test_to: str = "") -> dict:
+    """寄送前逐項核對（S4-11、S4-12）：客戶、收件信箱、版本、核准、效期、總額、附件與寄信模式。
+    回傳 {"項目": [{"檢查","內容","結果"}], "可寄送": bool, "寄送方式": str}；只要一項未通過就不可寄送。"""
+    q = get_quote(conn, tenant_id, quote_id)
+    case = get_case(conn, tenant_id, q["case_id"])
+    tenant = get_tenant(conn, tenant_id)
+    probs = sendable_problems(conn, tenant_id, quote_id)
+    latest = conn.execute("SELECT MAX(version) FROM quotes WHERE case_id=?", (q["case_id"],)).fetchone()[0]
+    until = quote_valid_until(cfg, tenant["industry"], q)
+    appr = conn.execute("SELECT role, approver, decision FROM approvals WHERE quote_id=? ORDER BY id", (quote_id,)).fetchall()
+    roles = json.loads(q["required_roles"])
+    ok_roles = {a["role"] for a in appr if a["decision"] in PASSED}
+    items = json.loads(q["items"] or "[]")
+    how = {"dryrun": "不會寄出：只存 .eml 預覽", "test": f"只寄到測試信箱 {test_to or '（未設定）'}，不會寄給客戶",
+           "live": f"正式寄給客戶 {case['contact_email'] or '（無信箱）'}"}.get(mail_mode, mail_mode)
+    rows = [
+        ("客戶", f"{case['company_name']}（{case['case_no']}）", case["stage"] != "未成交"),
+        ("收件信箱", case["contact_email"] or "未登記", bool(case["contact_email"])),
+        ("報價版本", f"v{q['version']}（最新 v{latest}）", q["version"] == latest),
+        ("核准", "、".join(f"{a['role']} {a['approver']} {a['decision']}" for a in appr) or "尚無",
+         q["status"] == "已核准" and set(roles) <= ok_roles),
+        ("效期", f"至 {until}" + ("（已過期）" if until < as_of else f"（剩 {(until - as_of).days} 天）"), until >= as_of),
+        ("總額", f"未稅 NT$ {int(q['price_ex_tax']):,}｜含稅 NT$ {int(q['total_incl_tax']):,}", int(q["total_incl_tax"]) > 0),
+        ("附件", f"報價單 PDF（{len(items)} 個品項）", bool(items)),
+        ("寄信模式", how, mail_mode in ("dryrun", "test", "live")),
+    ]
+    out = [{"檢查": k, "內容": v, "結果": "✓" if ok else "✗"} for k, v, ok in rows]
+    extra = [p for p in probs if not any(w in p for w in ("不是已核准", "不是最新版本", "缺少", "沒有登記信箱", "未成交"))]
+    for p in extra:
+        out.append({"檢查": "其他", "內容": p, "結果": "✗"})
+    return {"項目": out, "可寄送": all(r["結果"] == "✓" for r in out) and not probs, "寄送方式": how,
+            "真實寄出": mail_mode == "live"}
+
+
 def quote_valid_until(cfg: Config, industry: str, quote) -> date:
     return quote_expiry(date.fromisoformat(quote["quote_date"]), cfg.industries[industry].quote_valid_days)
 

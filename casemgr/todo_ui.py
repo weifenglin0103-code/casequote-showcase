@@ -109,6 +109,11 @@ def due_text(t: dict) -> str:
         return "未設定期限"
     if t["逾期天數"]:
         return f"{t['期限']}（逾期 {t['逾期天數']} 天）"
+    left = t.get("剩餘天數")       # 相對時間旁一律附日期，跨日後依工作基準日重算（S4-10）
+    if left == 0:
+        return f"{t['期限']}（今天）"
+    if left:
+        return f"{t['期限']}（剩 {left} 天）"
     return t["期限"]
 
 

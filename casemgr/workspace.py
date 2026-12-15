@@ -168,6 +168,9 @@ def open_page(name):
     st.session_state["workspace_page"] = name
 
 
+from casemgr import display as _DSP  # noqa: E402
+
+
 def _fmt_val(v):
     if isinstance(v, list):
         return "、".join(map(str, v))
@@ -420,6 +423,7 @@ if page == "案件頁":
 
 # ---------- 案件總覽 ----------
 if page == "案件總覽":
+    from casemgr.flow import flow_state as _flow
     rows = conn.execute("SELECT * FROM cases WHERE tenant_id=? ORDER BY id DESC", (TID,)).fetchall()
     from casemgr import supervision as SV
     _flags = SV.flags(conn, TID)
@@ -433,6 +437,7 @@ if page == "案件總覽":
                      "待確認": sum(m["status"] == "待確認" for m in miss),
                      "人工核對": r["review_note"] or ("" if not r["needs_review"] else "待核對"),
                      "督導": "高風險" if r["id"] in _flags else "",
+                     "下一步": _flow(conn, CFG, TID, r)["下一步"],      # 與案件頁表頭同一判斷（S4-02）
                      "下次跟進": r["next_followup_on"] or ""})
     review = [r for r in rows if r["needs_review"]]
     for column, (label, value) in zip(st.columns(4), [
@@ -744,10 +749,15 @@ elif page == "需求確認與補件":
     _got = sum(v.status in ("已確認", "建議值", "衝突") for v in views)
     _req = [v for v in views if v.field.required]
     _req_ok = sum(v.status == "已確認" for v in _req)
+    # 「必填已填寫」與「必填已確認」分開標示（S4-01）：有值不代表業務已向客戶核實
+    _req_filled = sum(v.status in ("已確認", "建議值", "衝突") for v in _req)
     st.caption(f"資料取得 {_got}／{len(views)}（{_got / _n:.1%}）｜業務核實 {_cnt['已確認']}／{len(views)}"
-               f"（{_cnt['已確認'] / _n:.1%}）｜報價準備：必填已確認 {_req_ok}／{len(_req)}")
+               f"（{_cnt['已確認'] / _n:.1%}）｜必填已填寫 {_req_filled}／{len(_req)}｜必填已確認 {_req_ok}／{len(_req)}")
     _flt = st.segmented_control("顯示", ["必填未確認", "全部", "已確認", "建議值", "衝突", "缺漏"],
-                                default="必填未確認", key=f"rqf_{case['id']}") or "全部"
+                                default="必填未確認", key=f"rqf_{case['id']}",
+                                help="必填未確認：必填欄位中還沒按「確認」的（含已有建議值、衝突、缺漏），不含已確認欄位。"
+                                     "已確認：業務已核實。建議值：系統從來源擷取、待業務確認。衝突：來源說法不一。"
+                                     "缺漏：還沒有任何資料。") or "全部"
     _sugg = [v for v in views if v.status == "建議值"]
     _visible = [v for v in _sugg if (v.field.required if _flt == "必填未確認" else _flt in ("全部", "建議值"))]
     if _sugg and not RO:
@@ -757,7 +767,7 @@ elif page == "需求確認與補件":
                               horizontal=True, key=f"bats_{case['id']}")
             _pool = _visible if _scope.startswith("目前") else _sugg
             _pick = st.multiselect("已向客戶核對、可直接確認的欄位", [v.field.code for v in _pool],
-                                   format_func=lambda c_: next(f"{v.field.label}：{_fmt_val(v.suggested)}" for v in _pool
+                                   format_func=lambda c_: next(f"{v.field.label}：{_DSP.value_text(v.suggested, v.field)}" for v in _pool
                                                                if v.field.code == c_), key=f"bat_{case['id']}_{len(_pool)}")
             if _pick:
                 st.caption(f"預覽：將確認 {len(_pick)} 欄（" + "、".join(v.field.label for v in _pool if v.field.code in _pick)
@@ -771,8 +781,10 @@ elif page == "需求確認與補件":
                     st.error(str(e))
     _order = {"衝突": 0, "缺漏": 1, "建議值": 2, "已確認": 3}
     views = sorted(views, key=lambda v: (not v.field.required, _order[v.status]))
-    if _flt == "必填未確認":
-        views = [v for v in views if v.field.required and v.status != "已確認"] or views
+    if _flt == "必填未確認":     # 必填都確認後顯示空清單與完成提示，不再退回列出已確認項目（S4-01）
+        views = [v for v in views if v.field.required and v.status != "已確認"]
+        if not views:
+            st.success(f"必填 {len(_req)} 欄都已確認，可以推進階段或試算報價。選「全部」可檢視所有欄位。")
     elif _flt != "全部":
         views = [v for v in views if v.status == _flt]
     for v in views:
@@ -780,12 +792,12 @@ elif page == "需求確認與補件":
         badge = {"已確認": "✅", "建議值": "🟡", "衝突": "🔴", "缺漏": "⚪"}[v.status]
         title = f"{badge} {f.label}{'（必填）' if f.required else ''}：{v.status}"
         if v.status == "已確認":
-            title += f" → {v.confirmed}"
+            title += f" → {_DSP.value_text(v.confirmed, f)}"
         with st.expander(title, expanded=v.status == "衝突"):
             if v.note:
                 st.caption(v.note)
             if v.candidates:
-                st.table(pd.DataFrame([{"值": c["value"], "來源": c["kind"] + ("（AI）" if c.get("extractor") == "AI" else ""),
+                st.table(pd.DataFrame([{"值": _DSP.value_text(c["value"], f), "來源": c["kind"] + ("（AI）" if c.get("extractor") == "AI" else ""),
                                         "編號": c["ref"], "日期": c["said_on"],
                                         "約數": "是" if c["approximate"] else "", "原句": c["quote"]}
                                        for c in v.candidates]))
@@ -1142,9 +1154,11 @@ elif page == "報價試算":
             label, diff = budget_position(budget, q)
             (st.error if label == "預算低於底價" else st.info)(f"{label}：差額 {diff:,} 元")
             from casemgr.pricing import budget_gap as _bgap
-            _bg = _bgap(budget, q.price_ex_tax)       # 預算與報價並列、標出倍數（S4-03）
+            from casemgr import management as _M
+            _bx = _M.budget_context(conn, CFG, TID, case["id"])
+            _bg = _bgap(budget, q.price_ex_tax, _bx["期間"], _bx["月數"])   # 預算與報價並列、標出倍數（S4-03、S4-13）
             _bc = st.columns(3)
-            _bc[0].metric("客戶預算（未稅）", f"{_bg['預算']:,}")
+            _bc[0].metric("客戶預算（未稅，換算合約期間）" if _bg["換算"] else "客戶預算（未稅）", f"{_bg['預算']:,}")
             _bc[1].metric("採用未稅報價", f"{_bg['報價']:,}")
             _bc[2].metric("差額", f"{_bg['差額']:,}", f"{_bg['倍數']:g} 倍" if _bg["倍數"] else None, delta_color="off")
             (st.warning if _bg["需核對"] else st.caption)(_bg["提示"])
@@ -1180,8 +1194,14 @@ elif page == "報價試算":
                 st.caption("被退回的品項：" + "、".join(_rej["labels"]) + "（請確認已修改金額或說明）")
         _submit = st.text_input("送審原因（給主管看，例如為何折讓或低於標準）", key=f"sbn_{case['id']}",
                                 **keep(f"sbn_{case['id']}"))
+        _std_m = _ev["standard"]["標準毛利率"]
+        _low = _ev["standard"]["毛利率"] < _std_m
+        if _low:      # 低毛利要寫理由才能送出（S4-14）；主管與總經理在審核摘要看到同一段文字
+            st.warning(f"毛利率 {_ev['standard']['毛利率']:.1%} 低於公司標準 {_std_m:.0%}"
+                       f"（差 {(_std_m - _ev['standard']['毛利率']) * 100:.1f} 個百分點）：請在「送審原因」寫明例外理由")
         b1, b2 = st.columns([1, 1])
-        if b1.button("建立報價版本", type="primary"):
+        if b1.button("建立報價版本", type="primary", disabled=_low and not (_submit or "").strip(),
+                     help="低於標準毛利率時需先填送審原因" if _low else None):
             try:
                 save_quote_version(conn, CFG, TID, case["id"], q, today, ACTOR,
                                    [x.strip() for x in inc.splitlines() if x.strip()],
@@ -1257,7 +1277,8 @@ elif page == "核准與寄送":
         _mg = float(q["margin"])
         summary["毛利 vs 公司標準"] = (f"{_mg:.1%}／標準 {_std:.0%}，" + (f"低 {(_std - _mg) * 100:.1f} 個百分點" if _mg < _std
                                                                     else "已達標"))
-        _bg = _bgap(_M._budget_value(conn, CFG, TID, cs["id"]), int(q["price_ex_tax"]))
+        _bx = _M.budget_context(conn, CFG, TID, cs["id"])
+        _bg = _bgap(_bx["預算"], int(q["price_ex_tax"]), _bx["期間"], _bx["月數"])
         summary["客戶預算（未稅）"] = ("未提供" if _bg["預算"] is None else f"{_bg['預算']:,}") + f"｜{_bg['提示']}"
         if _DS.is_test(cs):
             summary["資料性質"] = "測試案件：不計入正式業績與預估成交"
@@ -1280,8 +1301,9 @@ elif page == "核准與寄送":
         prev = conn.execute("SELECT id FROM quotes WHERE case_id=? AND version<? ORDER BY version DESC LIMIT 1",
                             (q["case_id"], q["version"])).fetchone()
         if prev:
+            d = QT.diff(conn, TID, prev["id"], q["id"])
+            st.caption("版本差異：" + d["摘要"])
             with st.expander("與前一版差異"):
-                d = QT.diff(conn, TID, prev["id"], q["id"])
                 st.dataframe(pd.DataFrame(d["items"]), width="stretch", hide_index=True)
                 st.dataframe(pd.DataFrame(d["totals"]), width="stretch", hide_index=True)
         from casemgr.quotes import status_trail as _trail
@@ -1367,10 +1389,15 @@ elif page == "核准與寄送":
                             except C.CaseError as e:
                                 st.error(str(e))
             if q["status"] == "已核准":
-                probs = sendable_problems(conn, TID, q["id"])
-                if probs:
-                    st.error("寄送前檢查未通過：" + "；".join(probs))
-                elif st.button("寄出報價", key=f"s{q['id']}"):
+                from casemgr.quotes import send_checklist as _sc
+                _chk = _sc(conn, CFG, TID, q["id"], today, MAIL.mode, MAIL.test_to)   # 寄送前逐項核對（S4-11、S4-12）
+                st.markdown("**寄送前檢查**")
+                st.dataframe(pd.DataFrame(_chk["項目"]), hide_index=True, width="stretch")
+                (st.warning if _chk["真實寄出"] else st.info)("寄送方式：" + _chk["寄送方式"])
+                _btn = {"dryrun": "產生寄送預覽（不會寄出）", "test": "寄到測試信箱", "live": "寄給客戶"}.get(MAIL.mode, "寄出報價")
+                if not _chk["可寄送"]:
+                    st.error("寄送前檢查未通過，請先處理標示 ✗ 的項目")
+                elif st.button(_btn, key=f"s{q['id']}", type="primary" if _chk["真實寄出"] else "secondary"):
                     try:
                         r = send_quote(conn, CFG, MAIL, TID, q["id"], today, ACTOR)
                         if r["status"] == PREVIEW:

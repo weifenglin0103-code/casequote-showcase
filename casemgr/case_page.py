@@ -21,6 +21,9 @@ TABS = ("總覽", "需求", "溝通", "報價", "附件", "歷程")
 STATUS_TONE = {"已確認": "green", "建議值": "orange", "衝突": "red", "缺漏": "red"}
 
 
+from .display import value_text  # noqa: E402  中文狀態與單位（S4-07、S4-08）
+
+
 def _fmt(v) -> str:
     if v is None or v == "":
         return ""
@@ -74,16 +77,22 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
                    f"｜待辦：我的 {cnt['我的']}、主管 {cnt['主管']}" + (f"、其他 {cnt['其他']}" if cnt["其他"] else "")
                    + f"，全案 {cnt['全案']} 項｜必填：缺漏 {len(nb['缺漏'])}、待確認 {len(nb['待確認'])}、衝突 {len(nb['衝突'])}",
                    help="「我的」與工作台一致，只算你負責的；全案另含主管核對等其他人的事項。")
-        if primary:
-            h2.markdown(f"**下一步**　:{TU.TONE[primary['分類']]}-badge[{TU.BUCKET_LABEL[primary['分類']]}] "
-                        f"{primary['事件']}  \n{safe_text(primary['下一步'])}")
-            h2.button(primary["處理"], key="ch_go", type="primary", on_click=TU.open_todo, args=(primary,))
+        # 流程下一步與主按鈕共用同一判斷（S4-02）；到期或逾期的待辦另列在下方，不取代流程狀態
+        from .flow import flow_state
+        fl = flow_state(conn, cfg, tid, case)
+        h2.markdown(f"**下一步**　{safe_text(fl['下一步'])}")
+        urgent = primary if primary and primary["分類"] in ("逾期", "今日") else None
+        if not fl["完成"]:
+            h2.button(fl["處理"], key="ch_flow", type="secondary" if urgent else "primary",
+                      on_click=TU.open_todo, args=(fl,), help=fl["依據"] or None)
+        if urgent:
+            h2.markdown(f":{TU.TONE[urgent['分類']]}-badge[{TU.BUCKET_LABEL[urgent['分類']]}] "
+                        f"{urgent['事件']}：{safe_text(urgent['下一步'])}")
+            h2.button(urgent["處理"], key="ch_go", type="primary", on_click=TU.open_todo, args=(urgent,))
         elif waiting:
-            h2.markdown(f"**下一步**　等待客戶回覆（{waiting[0]['期限']} 起追蹤）")
+            h2.caption(f"等待客戶回覆（{waiting[0]['期限']} 起追蹤）")
         elif case["next_followup_on"]:
-            h2.markdown(f"**下一步**　{case['next_followup_on']} 跟進：{safe_text(case['next_followup_note'] or '')}")
-        else:
-            h2.markdown("**下一步**　未設定（可在「溝通」安排下次跟進）")
+            h2.caption(f"下次跟進 {case['next_followup_on']}：{safe_text(case['next_followup_note'] or '')}")
     TU.back_button("cp_back")
     TU.flash()
     if can_edit and case["needs_review"]:
@@ -155,7 +164,7 @@ def _needs(conn, cfg, tid, case):
     for v in field_views(conn, cfg, tid, case["id"]):
         val = v.confirmed if v.status == "已確認" else v.suggested
         rows.append({"欄位": v.field.label, "必填": "是" if v.field.required else "", "狀態": v.status,
-                     "內容": _fmt(val), "說明": v.note or ""})
+                     "內容": value_text(val, v.field), "說明": v.note or ""})
     df = pd.DataFrame(rows)
     pending = df[(df["狀態"] != "已確認") & (df["必填"] == "是")]
     if len(pending):
@@ -329,6 +338,8 @@ def _people(conn, cfg, tid, case, today, me):
                  width="stretch", hide_index=True)
     card = TM.case_card(conn, cfg, tid, case, today)
     st.caption(f"進入「{case['stage']}」{card['進入階段']}，已停留 {card['停留天數']} 天｜最後聯絡 {card['最後聯絡']}"
+               + (f"（{card['最後聯絡來源']}）" if card["最後聯絡來源"] else "")
+               + ""
                f"｜必填：{card['必填摘要']}｜金額 {card['金額']:,}（{card['金額依據']}）"
                f"｜成交機率 {card['成交機率']}%（{card['機率依據']}）")
     is_mgr = me["role"] in TM.MANAGER_ROLES
@@ -466,6 +477,17 @@ def _budget_status(conn, tid, case, actor):
         log_event(conn, tid, case["id"], "更新預算狀態", actor, status=v)
         conn.commit()
         st.rerun()
+    if v == "已提供":       # 預算期間（S4-13）：月預算、年預算會換算成合約總額再與報價比較
+        from .pricing import BUDGET_PERIODS
+        curp = case["budget_period"] or "合約總額"
+        p = st.selectbox("預算期間", BUDGET_PERIODS, index=BUDGET_PERIODS.index(curp) if curp in BUDGET_PERIODS else 0,
+                         key=f"bp_{case['id']}", help="客戶說的是每月或每年預算時請選對，報價比較會依合約月數換算")
+        if p != curp:
+            conn.execute("UPDATE cases SET budget_period=? WHERE id=?", (p, case["id"]))
+            from .cases import log_event
+            log_event(conn, tid, case["id"], "更新預算期間", actor, period=p)
+            conn.commit()
+            st.rerun()
     if v != "已提供":
         st.caption("公司政策：未取得預算仍可報價，依成本試算與服務量建立；報價單備註會註明「客戶未提供預算」，"
                    "成交機率的預算項目列為待補、不另外扣分。")
@@ -484,7 +506,13 @@ def _progress_box(conn, tid, case, today, me):
         st.session_state.pop("case_focus", None)
     with st.container(border=True):
         st.markdown("**進度**" + ("　:gray[（從待辦「查看進度」開啟）]" if focus else ""))
-        st.caption(f"最後聯絡：{(last['contacted_at'][:16] + ' ' + last['actor'] + '｜' + safe_text(last['summary'] or '')[:40]) if last else '無紀錄'}")
+        from .contacts import last_contact_info
+        li = last_contact_info(conn, case["id"])      # 顯示日期來源與記錄人（M4-01、S4-09）
+        st.caption("最後聯絡：" + (f"{li['時間']}｜來源 {li['來源']}｜{safe_text(li['記錄人'])} 記錄於 {li['記錄時間']}"
+                                  + ("（補登）" if li["補登"] else "") + f"｜{safe_text(li['內容'])}" if li else "無紀錄"))
+        if li and li["ref"][0] == "contact":
+            st.button("開啟這筆聯絡紀錄", key=f"li_{case['id']}", type="tertiary",
+                      on_click=lambda: st.session_state.update(case_tab="溝通"))
         st.caption(f"下次跟進：{case['next_followup_on'] or '未排定'}　{safe_text(case['next_followup_note'] or '')}")
         st.caption(f"最後回報：{(rep['at'][:16] + ' ' + rep['owner'] + '｜' + safe_text(rep['report'] or '')[:40]) if rep else '尚無'}"
                    f"　未結交辦 {len(open_a)} 筆")

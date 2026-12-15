@@ -92,6 +92,7 @@ def enrich(todos: list[dict], as_of: date) -> list[dict]:
         page, label, tab = action_for(t["事件"])
         days = (as_of - date.fromisoformat(t["期限"][:10])).days if t["期限"] else 0
         out.append({**t, "分類": b, "逾期天數": max(0, days) if b == "逾期" else 0,
+                    "剩餘天數": -days if t["期限"] and days < 0 else (0 if t["期限"] else None),   # 跨日重算（S4-10）
                     "處理頁": page, "處理": label, "分頁": tab})
     order = {b: i for i, b in enumerate(BUCKETS + (WAITING,))}
     out.sort(key=lambda t: (order[t["分類"]], -t["逾期天數"], t["期限"] or "9999", RANK.get(t["事件"], 9)))

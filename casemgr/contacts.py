@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from .cases import CaseError, get_case, log_event
@@ -37,6 +37,8 @@ def log_contact(conn, tenant_id: int, case_id: int, actor: str, channel: str, su
     token = token or new_token()
     if conn.execute("SELECT 1 FROM contact_logs WHERE token=?", (token,)).fetchone():
         return None
+    if contacted_at is not None and contacted_at > datetime.now() + timedelta(days=1):   # 伺服器 UTC 與台灣時間差，容許一天
+        raise CaseError("聯絡時間不能晚於現在；補登過去的聯絡請選實際聯絡的日期與時間")
     when = (contacted_at or datetime.now()).strftime("%Y-%m-%d %H:%M")
     if next_on is not None and today is not None and next_on < today:
         raise CaseError("下次跟進日不能早於今天")
@@ -69,9 +71,42 @@ def list_for(conn, tenant_id: int, case_id: int) -> list[dict]:
         (tenant_id, case_id))]
 
 
+BACKFILL_DAYS = 1     # 記錄時間晚於實際聯絡 1 天以上視為補登（S4-15）
+
+
+def is_backfill(contacted_at: str, created_at: str) -> bool:
+    try:
+        return (date.fromisoformat(created_at[:10]) - date.fromisoformat(contacted_at[:10])).days >= BACKFILL_DAYS
+    except (TypeError, ValueError):
+        return False
+
+
+def last_contact_info(conn, case_id: int) -> Optional[dict]:
+    """最後聯絡（S4-09、M4-01）：取實際互動時間最晚的一筆——聯絡紀錄、已寄出的信、客戶來信、通話逐字稿或業務筆記；
+    附來源、記錄人與記錄時間，畫面點開可回到原紀錄。各頁（表頭、看板、主管進度）都用這一個。"""
+    cands = []
+    for r in conn.execute("SELECT id, contacted_at, created_at, actor, channel, summary, result FROM contact_logs"
+                          " WHERE case_id=?", (case_id,)):
+        cands.append({"時間": r["contacted_at"][:16], "來源": f"聯絡紀錄（{r['channel']}）", "記錄人": r["actor"],
+                      "記錄時間": (r["created_at"] or "")[:16], "內容": f"{r['result']}：{r['summary'][:40]}",
+                      "補登": is_backfill(r["contacted_at"], r["created_at"] or ""), "ref": ("contact", r["id"])})
+    for r in conn.execute("SELECT id, at, actor, send_type, doc_version FROM outbox WHERE case_id=? AND status='已寄出'",
+                          (case_id,)):
+        cands.append({"時間": r["at"][:16], "來源": "寄出郵件", "記錄人": r["actor"], "記錄時間": r["at"][:16],
+                      "內容": f"{r['send_type']} {r['doc_version']}", "補登": False, "ref": ("outbox", r["id"])})
+    for r in conn.execute("SELECT id, received_on, created_at, kind, ref, imported_by FROM sources WHERE case_id=?"
+                          " AND duplicate_of IS NULL AND kind IN ('客戶來信','錄音逐字稿','業務筆記')", (case_id,)):
+        cands.append({"時間": r["received_on"][:16], "來源": r["kind"], "記錄人": r["imported_by"] or "",
+                      "記錄時間": (r["created_at"] or "")[:16], "內容": r["ref"] or "",
+                      "補登": is_backfill(r["received_on"], r["created_at"] or ""), "ref": ("source", r["id"])})
+    if not cands:
+        return None
+    return max(cands, key=lambda c: c["時間"])
+
+
 def last_contact(conn, case_id: int) -> Optional[str]:
-    r = conn.execute("SELECT MAX(contacted_at) FROM contact_logs WHERE case_id=?", (case_id,)).fetchone()[0]
-    return r[:10] if r else None
+    info = last_contact_info(conn, case_id)
+    return info["時間"][:10] if info else None
 
 
 def snooze(conn, tenant_id: int, case_id: int, event: str, until: date, actor: str) -> None:
@@ -135,7 +170,8 @@ def precall(conn, cfg, tenant_id: int, case_id: int) -> dict:
 
 def timeline(conn, case_id: int) -> list[dict]:
     """電話、郵件、附件與回報依事件時間排序，可追溯記錄人。"""
-    rows = [{"時間": r["contacted_at"][:16], "類型": r["channel"], "內容": f"{r['result']}：{r['summary']}", "記錄人": r["actor"]}
+    rows = [{"時間": r["contacted_at"][:16], "類型": r["channel"] + ("（補登）" if is_backfill(r["contacted_at"], r["created_at"] or "") else ""),
+             "內容": f"{r['result']}：{r['summary']}", "記錄人": r["actor"], "記錄時間": (r["created_at"] or "")[:16]}
             for r in conn.execute("SELECT * FROM contact_logs WHERE case_id=?", (case_id,))]
     rows += [{"時間": (r["at"] or "")[:16], "類型": "寄信", "內容": f"{r['send_type']} v{r['doc_version']} → {r['to_addr']}（{r['status']}）",
               "記錄人": r["actor"]} for r in conn.execute("SELECT * FROM outbox WHERE case_id=?", (case_id,))]

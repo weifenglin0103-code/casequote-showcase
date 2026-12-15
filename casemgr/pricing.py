@@ -105,13 +105,34 @@ def budget_position(budget_ex_tax, q: QuoteResult) -> tuple[str, Decimal]:
 BUDGET_GAP_RATIO = 3   # 報價與預算差到 3 倍以上（或不到三分之一）就提示核對（S4-03）
 
 
-def budget_gap(budget_ex_tax, price_ex_tax) -> dict:
+BUDGET_PERIODS = ("合約總額", "每月", "每年")
+
+
+def budget_for_contract(budget_ex_tax, period: str = "合約總額", months=None) -> tuple[Optional[int], str]:
+    """把月預算、年預算換算成合約期間總額（S4-13），回傳（換算後金額, 說明）。合約月數未知時不換算。"""
+    if budget_ex_tax in (None, ""):
+        return None, ""
+    b = int(_dec(budget_ex_tax, "客戶預算"))
+    if period in (None, "", "合約總額"):
+        return b, ""
+    try:
+        m = int(months) if months not in (None, "") else 0
+    except (TypeError, ValueError):
+        m = 0
+    if m <= 0:
+        return b, f"預算為{period}金額，但合約月數未知，無法換算成合約總額，以下以原金額比較"
+    total = b * m if period == "每月" else round(b * m / 12)
+    return total, f"{period} NT$ {b:,} × {m if period == '每月' else f'{m}/12'} 個月 ＝ 合約總額 NT$ {total:,}"
+
+
+def budget_gap(budget_ex_tax, price_ex_tax, period: str = "合約總額", months=None) -> dict:
     """同為未稅口徑比較客戶預算與報價（S4-03、M4-09）：差額、倍數，差距過大時提示核對金額、單位與期間。
     預算未提供（None 或空白）回傳狀態「未提供」，不當成 0 元（S4-06）。"""
     if budget_ex_tax in (None, ""):
         return {"狀態": "未提供", "預算": None, "報價": int(price_ex_tax), "差額": None, "倍數": None,
                 "提示": "客戶未提供預算，可先依成本試算；送審時會註明", "需核對": False}
-    b, p = int(_dec(budget_ex_tax, "客戶預算")), int(price_ex_tax)
+    b, conv = budget_for_contract(budget_ex_tax, period, months)
+    p = int(price_ex_tax)
     if b <= 0:
         return {"狀態": "預算為 0", "預算": b, "報價": p, "差額": p - b, "倍數": None,
                 "提示": "預算記為 0 元：若客戶其實沒有提供，請把預算欄清空", "需核對": True}
@@ -121,7 +142,7 @@ def budget_gap(budget_ex_tax, price_ex_tax) -> dict:
     if far:
         tip += "，差距過大：請核對金額單位（元／萬元）、期間（月／年／合約總價）、稅別與報價範圍，送審時在送審原因說明"
     return {"狀態": "差距過大" if far else ("高於預算" if p > b else "在預算內"), "預算": b, "報價": p,
-            "差額": p - b, "倍數": ratio, "提示": tip, "需核對": far}
+            "差額": p - b, "倍數": ratio, "提示": (conv + "；" if conv else "") + tip, "需核對": far, "換算": conv}
 
 
 def required_approvals(margin: Decimal, total_incl_tax: Decimal,

@@ -280,6 +280,18 @@ def _budget_value(conn, cfg, tenant_id: int, case_id: int) -> Optional[int]:
     return None
 
 
+def budget_context(conn, cfg, tenant_id: int, case_id: int) -> dict:
+    """預算比較用的前提（S4-13）：預算、預算期間（合約總額／每月／每年）與合約月數。"""
+    from .cases import field_views
+    months = None
+    for v in field_views(conn, cfg, tenant_id, case_id):
+        if v.field.code == "contract_months":
+            months = v.confirmed if v.status == "已確認" else v.suggested
+    row = conn.execute("SELECT budget_period FROM cases WHERE id=?", (case_id,)).fetchone()
+    return {"預算": _budget_value(conn, cfg, tenant_id, case_id), "期間": (row["budget_period"] if row else None) or "合約總額",
+            "月數": months}
+
+
 def _needs(conn, cfg, tenant_id: int, case_id: int) -> dict:
     from .cases import needs_breakdown
     try:

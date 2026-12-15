@@ -422,9 +422,8 @@ def lead_status(conn, cfg: Config, tenant_id: int, case_id: int) -> tuple[str, l
 
 
 def _show(v: Any) -> str:
-    if isinstance(v, bool):
-        return "是" if v else "否"
-    return str(v)
+    from .display import value_text
+    return value_text(v) if not isinstance(v, str) else v
 
 
 def render_followup_letter(conn, cfg: Config, tenant_id: int, case_id: int) -> dict:

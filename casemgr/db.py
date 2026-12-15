@@ -534,7 +534,8 @@ MIGRATIONS = {
               "verify_due": "TEXT", "expected_advance_on": "TEXT", "expected_close_on": "TEXT",
               "budget_status": "TEXT",                                     # 已提供／客戶拒絕透露／尚未決定／要求先報價
               "pref_channel": "TEXT", "pref_time": "TEXT",                 # 客戶偏好聯絡管道與時段
-              "is_test": "INTEGER NOT NULL DEFAULT 0"},                    # 測試案件：不計入正式業績（S4-04）
+              "is_test": "INTEGER NOT NULL DEFAULT 0",
+              "budget_period": "TEXT"},                                    # 預算期間：合約總額／每月／每年（S4-13）                    # 測試案件：不計入正式業績（S4-04）
     "approvals": {"items": "TEXT"},
     "quotes_plan": {},        # 退回時標出要修改的品項代碼（JSON）
 }

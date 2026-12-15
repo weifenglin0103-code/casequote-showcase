@@ -215,16 +215,16 @@ def case_card(conn, cfg, tenant_id: int, case, as_of: date, todos: list[dict] | 
     from .dashboards import case_amount
     from .deal_score import score_case
     entered = stage_entered(conn, case, as_of)
-    last = conn.execute("SELECT MAX(contacted_at) FROM contact_logs WHERE case_id=?", (case["id"],)).fetchone()[0]
-    if not last:
-        last = conn.execute("SELECT MAX(received_on) FROM sources WHERE case_id=? AND kind IN ('錄音逐字稿','業務筆記')",
-                            (case["id"],)).fetchone()[0]
+    from .contacts import last_contact_info
+    _li = last_contact_info(conn, case["id"])       # 與案件頁、主管進度同一個來源（S4-09）
+    last = _li["時間"] if _li else None
     from .cases import needs_breakdown
     nb = needs_breakdown(conn, cfg, tenant_id, case["id"])
     missing = nb["缺漏"] + nb["待確認"] + nb["衝突"]
     sc = score_case(conn, cfg, tenant_id, case["id"], as_of, todos)
     return {"進入階段": entered.isoformat(), "停留天數": (as_of - entered).days,
-            "最後聯絡": (last or "")[:10] or "尚無紀錄", "缺少必填": missing, "必填狀態": nb,
+            "最後聯絡": (last or "")[:10] or "尚無紀錄", "最後聯絡來源": _li["來源"] if _li else "",
+            "缺少必填": missing, "必填狀態": nb,
             "必填摘要": "、".join(f"{k} {len(nb[k])}" for k in ("缺漏", "待確認", "衝突") if nb[k]) or "必填都已確認",
             "預計推進日": case["expected_advance_on"] or "", "金額": case_amount(conn, case["id"]),
             "金額依據": "最新報價含稅" if case_amount(conn, case["id"]) else "尚無報價",

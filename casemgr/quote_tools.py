@@ -89,7 +89,22 @@ def diff(conn, tenant_id: int, old_id: int, new_id: int) -> dict:
     tot = [("報價（未稅）", "price_ex_tax"), ("含稅總額", "total_incl_tax"), ("成本", "cost")]
     totals = [{"項目": n, f"v{a['version']}": int(a[k]), f"v{b['version']}": int(b[k]), "差額": int(b[k]) - int(a[k])}
               for n, k in tot]
-    return {"items": rows, "totals": totals, "old": a["version"], "new": b["version"]}
+    disc = lambda q: (int(q["suggested_ex_tax"]) - int(q["price_ex_tax"])) / int(q["suggested_ex_tax"]) * 100 \
+        if int(q["suggested_ex_tax"]) else 0.0  # noqa: E731
+    parts = []
+    for kind in ("新增", "移除", "變動"):
+        names = [r["品項"] for r in rows if r["變化"] == kind]
+        if names:
+            parts.append(f"{kind} {len(names)} 項（{'、'.join(names[:4])}{'…' if len(names) > 4 else ''}）")
+    da, db_ = disc(a), disc(b)
+    if round(da, 1) != round(db_, 1):
+        parts.append(f"折讓 {da:.1f}% → {db_:.1f}%")
+    dt = int(b["total_incl_tax"]) - int(a["total_incl_tax"])
+    parts.append(f"含稅總額 {int(a['total_incl_tax']):,} → {int(b['total_incl_tax']):,}（{'+' if dt >= 0 else ''}{dt:,}）")
+    if a["quote_date"] != b["quote_date"]:
+        parts.append(f"報價日 {a['quote_date']} → {b['quote_date']}（效期隨報價日重算）")
+    summary = f"v{a['version']} → v{b['version']}：" + "；".join(parts)    # 版本差異摘要（S4-17）
+    return {"items": rows, "totals": totals, "old": a["version"], "new": b["version"], "摘要": summary}
 
 
 # ---------- 退回 ----------
