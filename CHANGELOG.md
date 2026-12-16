@@ -5,6 +5,8 @@
 
 ## 2026-12-16
 
+- **14:53** — **資安與個資：雙重驗證（TOTP、備用碼、公司政策、主管重設）、客戶個資查詢匯出、依請求去識別化、保存期限清單；README 補 Gemini 資料政策** — Claude (`fc04baf`)
+  - 異動檔案：`README.md`, `casemgr/db.py`, `casemgr/login_page.py`, `casemgr/manager_pages.py`, `casemgr/privacy.py`, `casemgr/security_ui.py`, `casemgr/totp.py`, `casemgr/workspace.py`, `requirements.txt`, `tests/test_security_privacy.py`
 - **13:42** — **財務頁：催收清單與會計匯出一律顯示** — Claude (`9b68fec`)
   - 異動檔案：`casemgr/manager_pages.py`
 - **13:38** — **主管審查補強：防拆單、核准指紋與防竄改、成本表效期、信用額度與催收、變更單、AI 關鍵條款、個資遮蔽、會計匯出、案件存取檢查** — Claude (`3c99469`)
