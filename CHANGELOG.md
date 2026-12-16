@@ -5,6 +5,8 @@
 
 ## 2026-12-16
 
+- **15:14** — **信用額度表：空白改顯示 0（0＝不設額度），避免 Streamlit 顯示 None** — Claude (`a76223c`)
+  - 異動檔案：`casemgr/controls_ui.py`
 - **15:12** — **修正：建議價被誤判低於標準毛利（四捨五入）、資料隔離每日檢查時間戳記、啟用或重設雙重驗證時其他裝置登入失效、信用額度空白顯示 None、手機點選選單後自動收起** — Claude (`3e69fa9`)
   - 異動檔案：`casemgr/admin_ops.py`, `casemgr/approval_policy.py`, `casemgr/autorun.py`, `casemgr/controls_ui.py`, `casemgr/security_ui.py`, `casemgr/totp.py`, `casemgr/workspace.py`, `tests/test_security_privacy.py`
 - **14:53** — **資安與個資：雙重驗證（TOTP、備用碼、公司政策、主管重設）、客戶個資查詢匯出、依請求去識別化、保存期限清單；README 補 Gemini 資料政策** — Claude (`fc04baf`)
