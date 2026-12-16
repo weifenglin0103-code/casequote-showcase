@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Optional
 
 from . import app_settings as AS
@@ -72,10 +72,13 @@ def evaluate(conn, cfg, tenant_id: int, industry: str, *, price_ex_tax, total_in
         reasons.append({"規則": "特殊條款", "說明": special_terms.strip()[:120], "層級": "總經理"})
     roles = ["業務主管"] + (["總經理"] if any(r["層級"] == "總經理" for r in reasons) else [])
     target = Decimal(str(cfg.industries[industry].target_margin))
-    need = (base / (Decimal(1) - target)).quantize(Decimal(1), rounding=ROUND_CEILING) if target < 1 else price
+    # 達標報價與建議價用同一種四捨五入到元：建議價本身不會因為小數誤差被判成「低於標準」
+    need = (base / (Decimal(1) - target)).quantize(Decimal(1), rounding=ROUND_HALF_UP) if target < 1 else price
+    low = price < need
     std = {"標準毛利率": float(target), "毛利率": float(margin), "毛利": int(price - base),
-           "達標最低報價": int(need), "差額": max(0, int(need - price)), "折讓%": float(round(disc, 1))}
-    if margin < target:
+           "達標最低報價": int(need), "差額": max(0, int(need - price)), "折讓%": float(round(disc, 1)),
+           "低於標準": low}
+    if low:
         reasons.append({"規則": "低於標準", "說明": f"毛利率 {margin:.1%} 低於公司標準 {target:.0%}；"
                         f"成本不變需報 {int(need):,} 元（差 {int(need - price):,} 元）", "層級": "提示"})
     return {"roles": roles, "reasons": reasons, "standard": std}

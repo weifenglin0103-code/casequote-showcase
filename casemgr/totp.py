@@ -141,8 +141,15 @@ def _hash_code(staff_id: int, code: str) -> str:
     return hashlib.sha256(f"{staff_id}|{code.replace('-', '').upper()}".encode()).hexdigest()
 
 
-def confirm(conn, staff_id: int, code: str, now: Optional[float] = None) -> list[str]:
-    """輸入驗證碼確認啟用；回傳 8 組備用碼（只顯示這一次）。"""
+def _revoke_others(conn, staff_id: int, keep_token: Optional[str]) -> int:
+    """登出這個人其他裝置的保持登入與分頁憑證（只留目前這個分頁），避免舊的登入繞過雙重驗證。"""
+    from . import remember as R
+    keep = R._h(keep_token) if keep_token else ""
+    return conn.execute("DELETE FROM login_sessions WHERE staff_id=? AND token_hash!=?", (staff_id, keep)).rowcount
+
+
+def confirm(conn, staff_id: int, code: str, now: Optional[float] = None, keep_token: Optional[str] = None) -> list[str]:
+    """輸入驗證碼確認啟用；回傳 8 組備用碼（只顯示這一次）。其他裝置的登入同時失效。"""
     r = _row(conn, staff_id)
     if not r["totp_pending"]:
         raise CaseError("請先產生 QR code")
@@ -153,7 +160,8 @@ def confirm(conn, staff_id: int, code: str, now: Optional[float] = None) -> list
     conn.execute("UPDATE staff SET totp_nonce=totp_pending, totp_pending=NULL, totp_last_step=?, totp_recovery=?, "
                  "totp_enabled_at=datetime('now') WHERE id=?",
                  (step, json.dumps([_hash_code(staff_id, c) for c in codes]), staff_id))
-    log_event(conn, r["tenant_id"], None, "啟用雙重驗證", r["name"])
+    n = _revoke_others(conn, staff_id, keep_token)
+    log_event(conn, r["tenant_id"], None, "啟用雙重驗證", r["name"], other_sessions_revoked=n)
     conn.commit()
     return codes
 
@@ -218,7 +226,8 @@ def reset(conn, tenant_id: int, staff_id: int, actor: dict) -> None:
     if actor.get("id") == staff_id:
         raise CaseError("不能重設自己的雙重驗證，請由另一位主管處理")
     _clear(conn, staff_id)
-    log_event(conn, tenant_id, None, "重設雙重驗證", actor["name"], target=r["name"])
+    n = _revoke_others(conn, staff_id, None)          # 手機遺失：連同所有裝置的登入一起失效
+    log_event(conn, tenant_id, None, "重設雙重驗證", actor["name"], target=r["name"], sessions_revoked=n)
     conn.commit()
 
 

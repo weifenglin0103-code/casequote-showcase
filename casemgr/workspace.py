@@ -261,6 +261,13 @@ page = st.session_state.get("workspace_page", _HOME)
 if not any(page in pages for pages in WORKSPACE.values()):
     page = st.session_state["workspace_page"] = _HOME
 with st.sidebar:
+    from casemgr.ui import run_js as _run_js
+    # 手機（寬度 < 768）：點側邊欄的頁面、通知或搜尋結果後自動收起選單，不用每次手動關（展開區裡的表單按鈕除外）
+    _run_js("""<script>(function(){var w=window.parent,d=w.document;if(w.__navCollapse)return;w.__navCollapse=1;
+d.addEventListener('click',function(e){var sb=d.querySelector('[data-testid=stSidebar]');if(!sb||!sb.contains(e.target))return;
+var b=e.target.closest('button');if(!b||w.innerWidth>=768)return;
+if(b.closest('[data-testid=stSidebarCollapseButton],[data-testid=stExpander],[data-testid=stForm]'))return;
+setTimeout(function(){var c=d.querySelector('[data-testid=stSidebarCollapseButton] button');if(c)c.click();},400);},true);})();</script>""")
     st.title("千早數位")
     st.caption("案件與報價管理")
     with st.container(border=True):
@@ -1231,7 +1238,7 @@ elif page == "報價試算":
         _submit = st.text_input("送審原因（給主管看，例如為何折讓或低於標準）", key=f"sbn_{case['id']}",
                                 **keep(f"sbn_{case['id']}"))
         _std_m = _ev["standard"]["標準毛利率"]
-        _low = _ev["standard"]["毛利率"] < _std_m
+        _low = _ev["standard"].get("低於標準", _ev["standard"]["毛利率"] < _std_m)
         if _low:      # 低毛利要寫理由才能送出（S4-14）；主管與總經理在審核摘要看到同一段文字
             st.warning(f"毛利率 {_ev['standard']['毛利率']:.1%} 低於公司標準 {_std_m:.0%}"
                        f"（差 {(_std_m - _ev['standard']['毛利率']) * 100:.1f} 個百分點）：請在「送審原因」寫明例外理由")

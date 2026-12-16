@@ -194,9 +194,12 @@ def check_import(entries: list, industries: dict[str, str], existing: list[dict]
 
 
 # ---------- 服務檢查與異常（A-01、A-09、A-21、A-22） ----------
-def record_check(conn, service: str, ok: bool, detail: str = "", actor: str = "", tenant_id: int = 0) -> None:
-    conn.execute("INSERT INTO service_checks (service, tenant_id, ok, detail, actor) VALUES (?,?,?,?,?)",
-                 (service, tenant_id, int(bool(ok)), (detail or "")[:500], actor or None))
+def record_check(conn, service: str, ok: bool, detail: str = "", actor: str = "", tenant_id: int = 0,
+                 at: Optional[str] = None) -> None:
+    """at：檢查時間（UTC，'YYYY-MM-DD HH:MM:SS'）；不給就用資料庫目前時間。排程檢查要傳入判斷「今天做過沒」的同一個時間。"""
+    conn.execute("INSERT INTO service_checks (service, tenant_id, ok, detail, actor, at) "
+                 "VALUES (?,?,?,?,?,COALESCE(?, datetime('now')))",
+                 (service, tenant_id, int(bool(ok)), (detail or "")[:500], actor or None, at))
     if not ok:
         raise_incident(conn, service, detail or "檢查失敗", tenant_id)
     conn.commit()

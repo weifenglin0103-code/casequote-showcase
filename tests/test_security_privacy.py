@@ -56,6 +56,15 @@ def test_enroll_login_and_replay_blocked(conn):
     assert T.recovery_left(conn, me["id"]) == 7
 
 
+def test_enable_revokes_other_sessions(conn):
+    from casemgr import remember as R
+    me = staff(conn, "業務B")
+    here, other = R.issue(conn, me["id"]), R.issue(conn, me["id"])
+    T.begin(conn, me["id"])
+    T.confirm(conn, me["id"], code(conn, me["id"], pending=True), NOW, keep_token=here)
+    assert R.resume(conn, here) and not R.resume(conn, other)          # 舊裝置的保持登入不能繞過雙重驗證
+
+
 def test_lockout_after_failures(conn):
     me = staff(conn, "業務B")
     T.begin(conn, me["id"]); T.confirm(conn, me["id"], code(conn, me["id"], pending=True), NOW)

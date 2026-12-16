@@ -58,7 +58,8 @@ def _enroll(conn, me: dict, key: str) -> None:
         code = st.text_input("驗證碼", max_chars=6)
         if st.form_submit_button("確認啟用", type="primary"):
             try:
-                st.session_state["_new_recovery"] = T.confirm(conn, me["id"], code)
+                st.session_state["_new_recovery"] = T.confirm(conn, me["id"], code,
+                                                              keep_token=st.session_state.get("_tab_token"))
                 st.rerun()
             except CaseError as e:
                 st.error(str(e))

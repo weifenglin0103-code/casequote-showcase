@@ -96,5 +96,6 @@ def run_isolation(conn, now: Optional[datetime] = None) -> Optional[bool]:
         ok, detail = not bad, (f"自動檢查 {len(rows)} 項全部通過" if not bad else "自動檢查未通過：" + "、".join(bad))
     except Exception as e:  # noqa: BLE001
         ok, detail = False, f"自動檢查失敗：{type(e).__name__}"
-    record_check(conn, ISOLATION, ok, detail, "自動執行")
+    now = now or datetime.now(timezone.utc)
+    record_check(conn, ISOLATION, ok, detail, "自動執行", at=now.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
     return ok
