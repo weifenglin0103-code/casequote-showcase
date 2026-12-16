@@ -3,6 +3,10 @@
 此檔案由 GitHub Actions 根據推送至 `main` 的 Git 提交自動產生。
 每筆紀錄包含提交日期與時間（台灣時間，UTC+08:00）、提交者、提交訊息與異動檔案。
 
+## 2026-12-16
+
+- **13:38** — **主管審查補強：防拆單、核准指紋與防竄改、成本表效期、信用額度與催收、變更單、AI 關鍵條款、個資遮蔽、會計匯出、案件存取檢查** — Claude (`3c99469`)
+  - 異動檔案：`README.md`, `casemgr/ai_extract.py`, `casemgr/case_page.py`, `casemgr/cases.py`, `casemgr/controls.py`, `casemgr/controls_ui.py`, `casemgr/db.py`, `casemgr/demo_data.py`, `casemgr/documents.py`, `casemgr/manager_pages.py`, `casemgr/platform_policy.py`, `casemgr/quotes.py`, `tests/test_review_controls.py`, `tests/test_round3.py`, `tests/test_round5.py`
 ## 2026-12-15
 
 - **16:43** — **Secrets 產生器改為一鍵式：管理者與示範帳號、AI（Gemini 金鑰、模型、每人每小時上限、估算費用）、Supabase、寄信、公司收信信箱與自動執行一次填完；欄位檢查（test 模式缺測試信箱、Supabase 網址與金鑰成對、上班時間格式等）、TOML 跳脫、可複製或下載 secrets.toml；全部在瀏覽器計算不連網** — Claude (`e0ed4a2`)
