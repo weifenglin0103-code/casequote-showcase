@@ -764,8 +764,6 @@ def finance_page(conn, cfg, tid, me, today):
                     st.rerun()
                 except CaseError as e:
                     st.error(str(e))
-        from .controls_ui import finance_extras
-        finance_extras(conn, cfg, tid, me, today)
         ag = M.aging(conn, tid, today)
         if ag:
             st.markdown("**應收帳齡**")
@@ -816,6 +814,8 @@ def finance_page(conn, cfg, tid, me, today):
             st.dataframe(pd.DataFrame(lg["明細"]), width="stretch", hide_index=True)
     else:
         st.info("尚未建立任何收款排程。簽約後在上方新增訂金、分期或尾款。")
+    from .controls_ui import finance_extras          # 催收清單與會計匯出：沒有收款資料時也顯示
+    finance_extras(conn, cfg, tid, me, today)
     st.subheader("實際毛利結算")
     stl = M.settlement(conn, tid)
     if stl:
