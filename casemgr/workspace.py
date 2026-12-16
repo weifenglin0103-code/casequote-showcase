@@ -87,6 +87,8 @@ if "_set_tab" in st.session_state:          # 剛登入：寫入這個分頁的�
 elif not st.session_state.get("_tab_token"):  # 更新前就登入的分頁：補發分頁憑證
     st.session_state["_tab_token"] = R.issue(conn, me["id"])
     login_page.set_tab_token(st.session_state["_tab_token"])
+from casemgr import security_ui as _SU
+_SU.enforce(conn, me)        # 公司要求此職務啟用雙重驗證、本人尚未設定：先設定才能使用
 TID = tenant["id"]
 ACTOR = me["name"]
 n_mine = len(pending_for(conn, TID, me["name"]))
@@ -314,6 +316,7 @@ with st.sidebar:
         st.warning("目前業績指標含測試／示範資料，非正式業績", icon=":material/science:")
     if me["role"] == "總經理":
         st.toggle("顯示完整功能", key="gm_full_nav", help="預設只顯示經營、核准、風險、團隊、財務與週報入口")
+    _SU.account_box(conn, me)
     with st.expander("工作環境"):
         today = st.date_input("工作基準日", value=WORK_TODAY, key="work_day",
                               help=("展示版使用模擬日期；正式版依公司時區（" + WD.tz_name() + "）取今天。"

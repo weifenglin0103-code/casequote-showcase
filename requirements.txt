@@ -3,3 +3,4 @@ python-docx>=1.1
 openpyxl>=3.1
 pandas>=2.2
 reportlab>=4.0
+segno>=1.6

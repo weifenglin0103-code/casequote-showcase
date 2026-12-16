@@ -620,6 +620,7 @@ CREATE TABLE IF NOT EXISTS maint_unlock (
 # 應用程式、企業管理者與平台人員都受同一條規則約束。
 # 例外：員工改名（保留同一員工 ID，A-04）可更新簽核人與操作者姓名，其餘欄位一律不能改。
 TRIGGERS = """
+DROP TRIGGER IF EXISTS trg_event_no_update;   -- 2026-12-16：detail 改由 trg_event_detail_locked 管（去識別化需維護解鎖）
 CREATE TRIGGER IF NOT EXISTS trg_quote_locked BEFORE UPDATE OF case_id, version, quote_no, quote_date, cost, mgmt_fee,
     price_ex_tax, total_incl_tax, items, included, excluded, special_terms, payment_terms ON quotes
     WHEN OLD.status IN ('已核准','已寄出')
@@ -635,7 +636,10 @@ BEGIN SELECT RAISE(ABORT, '簽核紀錄不可修改'); END;
 CREATE TRIGGER IF NOT EXISTS trg_approval_no_delete BEFORE DELETE ON approvals
     WHEN NOT EXISTS (SELECT 1 FROM maint_unlock)
 BEGIN SELECT RAISE(ABORT, '簽核紀錄不可刪除'); END;
-CREATE TRIGGER IF NOT EXISTS trg_event_no_update BEFORE UPDATE OF tenant_id, case_id, kind, detail, at ON events
+CREATE TRIGGER IF NOT EXISTS trg_event_no_update BEFORE UPDATE OF tenant_id, case_id, kind, at ON events
+BEGIN SELECT RAISE(ABORT, '異動紀錄不可修改'); END;
+CREATE TRIGGER IF NOT EXISTS trg_event_detail_locked BEFORE UPDATE OF detail ON events
+    WHEN NOT EXISTS (SELECT 1 FROM maint_unlock)
 BEGIN SELECT RAISE(ABORT, '異動紀錄不可修改'); END;
 CREATE TRIGGER IF NOT EXISTS trg_event_no_delete BEFORE DELETE ON events
     WHEN NOT EXISTS (SELECT 1 FROM maint_unlock)
@@ -654,12 +658,16 @@ MIGRATIONS = {
     "weekly_reports": {"manager_note": "TEXT", "note_by": "TEXT", "note_at": "TEXT"},   # 主管批註
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
-              "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT"},
+              "account_requested_at": "TEXT", "invite_hash": "TEXT", "invite_expires_at": "TEXT",
+              # 雙重驗證：金鑰由伺服器金鑰＋nonce 推導，不直接存；備用碼只存雜湊
+              "totp_nonce": "TEXT", "totp_pending": "TEXT", "totp_last_step": "INTEGER", "totp_recovery": "TEXT",
+              "totp_enabled_at": "TEXT"},
     "sources": {"suspicious": "INTEGER NOT NULL DEFAULT 0", "suspicious_reason": "TEXT",
                 "sender": "TEXT",    # 原寄件人（轉寄信為原寄件人），供歸案建議使用；舊資料為空
                 "imported_by": "TEXT"},   # 上傳或匯入的人；業務只看得到自己匯入的待歸案來源
     "candidates": {"extractor": "TEXT"},   # 'AI'＝AI 建議值；空白＝規則或人工登錄
     "cases": {"next_followup_on": "TEXT", "next_followup_note": "TEXT",   # 業務自排的下次跟進日
+              "pii_erased_at": "TEXT", "pii_erased_ref": "TEXT",           # 個資去識別化時間與依據
               "important": "INTEGER NOT NULL DEFAULT 0",                   # 重要客戶（關係維護提醒）
               "created_by": "TEXT", "recorder": "TEXT", "supervisor": "TEXT",  # 資料建立人、記錄人、督導主管
               "assist": "TEXT", "priority": "TEXT", "complexity": "INTEGER",     # 協辦（JSON）、優先順序、難度 1–5

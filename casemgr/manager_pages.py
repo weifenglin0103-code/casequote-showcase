@@ -990,8 +990,11 @@ def admin_center(conn, cfg, tid, me, today):
     from . import approval_policy as AP
     TU.flash()
     role = me["role"]
-    t1, t2, t3, t4, t5, t6 = st.tabs(["帳號與邀請碼", "業績目標", "分級授權規則", "異動紀錄", "測試資料",
-                                      "技術支援授權"])
+    t1, t2, t3, t4, t5, t6, t7 = st.tabs(["帳號與邀請碼", "業績目標", "分級授權規則", "異動紀錄", "測試資料",
+                                          "技術支援授權", "個資與安全"])
+    with t7:
+        from .security_ui import admin_tab
+        admin_tab(conn, cfg, tid, me, today)
     with t6:
         _support_grants(conn, tid, me)
     with t5:       # 主管查看與重新分類測試案（M5-01）

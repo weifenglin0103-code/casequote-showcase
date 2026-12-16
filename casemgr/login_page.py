@@ -171,8 +171,18 @@ def _continue_as(conn) -> None:
             st.rerun()
 
 
+def _finish(conn, user: dict, keep: bool) -> None:
+    _remember(conn, user, keep)
+    st.session_state["user"] = user
+    st.session_state.pop("admin", None)
+    st.rerun()
+
+
 def _login(conn, tenants: list[dict], register_open: bool) -> None:
     st.header("登入")
+    from . import security_ui as SU
+    if SU.second_step(conn, lambda u, k: _finish(conn, u, k)):   # 已啟用雙重驗證：密碼後再輸入驗證碼
+        return
     _continue_as(conn)
     st.caption("請輸入公司信箱與密碼。首次使用或忘記密碼，請向管理者或業務主管索取邀請碼，"
                "再用下方「使用邀請碼」自行設定密碼。連續輸錯多次會暫時鎖定。")
@@ -186,10 +196,11 @@ def _login(conn, tenants: list[dict], register_open: bool) -> None:
             user = A.authenticate(conn, I.login_name(conn, username), password)
             if user["tenant_id"] not in {t["id"] for t in tenants}:
                 raise CaseError("此帳號所屬的公司已不在試用名單，請洽系統管理者。")
-            _remember(conn, user, keep)
-            st.session_state["user"] = user
-            st.session_state.pop("admin", None)
-            st.rerun()
+            from . import totp as T
+            if T.enabled(conn, user["id"]):
+                st.session_state["_pending_2fa"] = {"user": user, "keep": keep}
+                st.rerun()
+            _finish(conn, user, keep)
         except CaseError as e:
             st.error(str(e))
     st.button("首次登入／重設密碼：使用邀請碼", width="stretch", on_click=_go, args=("invite",))
