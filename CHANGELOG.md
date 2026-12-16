@@ -5,6 +5,8 @@
 
 ## 2026-12-16
 
+- **13:42** — **財務頁：催收清單與會計匯出一律顯示** — Claude (`9b68fec`)
+  - 異動檔案：`casemgr/manager_pages.py`
 - **13:38** — **主管審查補強：防拆單、核准指紋與防竄改、成本表效期、信用額度與催收、變更單、AI 關鍵條款、個資遮蔽、會計匯出、案件存取檢查** — Claude (`3c99469`)
   - 異動檔案：`README.md`, `casemgr/ai_extract.py`, `casemgr/case_page.py`, `casemgr/cases.py`, `casemgr/controls.py`, `casemgr/controls_ui.py`, `casemgr/db.py`, `casemgr/demo_data.py`, `casemgr/documents.py`, `casemgr/manager_pages.py`, `casemgr/platform_policy.py`, `casemgr/quotes.py`, `tests/test_review_controls.py`, `tests/test_round3.py`, `tests/test_round5.py`
 ## 2026-12-15
