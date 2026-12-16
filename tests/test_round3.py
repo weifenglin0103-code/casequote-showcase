@@ -223,6 +223,7 @@ def test_contract_ledger_installments_refund_discount(conn):
     approve_quote(conn, tid, q, "主管B")
     approve_quote(conn, tid, q, "總經理B") if conn.execute("SELECT status FROM quotes WHERE id=?", (q,)).fetchone()[0] != "已核准" else None
     conn.execute("UPDATE cases SET stage='簽約' WHERE id=?", (cid,))
+    conn.execute("DROP TRIGGER trg_quote_locked")     # 測試捷徑：直接設定合約金額（正式流程不允許改已核准報價）
     conn.execute("UPDATE quotes SET total_incl_tax=1000000 WHERE id=?", (q,))
     conn.commit()
     plan = [("訂金", 300000), ("分期", 400000), ("分期", 200000), ("尾款", 100000)]

@@ -588,6 +588,58 @@ CREATE TABLE IF NOT EXISTS login_attempts (
     ok INTEGER NOT NULL,
     at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- 變更單：客戶中途追加需求，連回原報價，核准後自動加一筆追加應收
+CREATE TABLE IF NOT EXISTS change_orders (
+    id INTEGER PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id),
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    base_quote_id INTEGER NOT NULL REFERENCES quotes(id),
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    hours REAL NOT NULL DEFAULT 0,
+    amount_ex_tax INTEGER NOT NULL,
+    total_incl_tax INTEGER NOT NULL,
+    customer_ref TEXT NOT NULL,
+    need_gm INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    decided_by TEXT,
+    decided_at TEXT,
+    note TEXT
+);
+-- 維護解鎖：有一列時才允許刪除報價、簽核與事件（只給移除示範資料用，用完即清）
+CREATE TABLE IF NOT EXISTS maint_unlock (
+    reason TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+# 防竄改觸發器（欄位補齊後才建立）：已核准／已寄出報價不能改內容；簽核與事件紀錄不能修改，刪除需維護解鎖。
+# 應用程式、企業管理者與平台人員都受同一條規則約束。
+# 例外：員工改名（保留同一員工 ID，A-04）可更新簽核人與操作者姓名，其餘欄位一律不能改。
+TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS trg_quote_locked BEFORE UPDATE OF case_id, version, quote_no, quote_date, cost, mgmt_fee,
+    price_ex_tax, total_incl_tax, items, included, excluded, special_terms, payment_terms ON quotes
+    WHEN OLD.status IN ('已核准','已寄出')
+BEGIN SELECT RAISE(ABORT, '已核准的報價不可修改內容，請建立新版本重新送核'); END;
+CREATE TRIGGER IF NOT EXISTS trg_quote_hash_once BEFORE UPDATE OF approved_hash ON quotes
+    WHEN OLD.approved_hash IS NOT NULL
+BEGIN SELECT RAISE(ABORT, '核准指紋不可變更'); END;
+CREATE TRIGGER IF NOT EXISTS trg_quote_no_delete BEFORE DELETE ON quotes
+    WHEN NOT EXISTS (SELECT 1 FROM maint_unlock)
+BEGIN SELECT RAISE(ABORT, '報價紀錄不可刪除'); END;
+CREATE TRIGGER IF NOT EXISTS trg_approval_no_update BEFORE UPDATE OF quote_id, role, decision, note, items, at ON approvals
+BEGIN SELECT RAISE(ABORT, '簽核紀錄不可修改'); END;
+CREATE TRIGGER IF NOT EXISTS trg_approval_no_delete BEFORE DELETE ON approvals
+    WHEN NOT EXISTS (SELECT 1 FROM maint_unlock)
+BEGIN SELECT RAISE(ABORT, '簽核紀錄不可刪除'); END;
+CREATE TRIGGER IF NOT EXISTS trg_event_no_update BEFORE UPDATE OF tenant_id, case_id, kind, detail, at ON events
+BEGIN SELECT RAISE(ABORT, '異動紀錄不可修改'); END;
+CREATE TRIGGER IF NOT EXISTS trg_event_no_delete BEFORE DELETE ON events
+    WHEN NOT EXISTS (SELECT 1 FROM maint_unlock)
+BEGIN SELECT RAISE(ABORT, '異動紀錄不可刪除'); END;
 """
 
 
@@ -597,7 +649,8 @@ MIGRATIONS = {
                "replied_on": "TEXT", "customer_decision": "TEXT",   # 客戶回覆日；客戶要求改價／確認
                "special_terms": "TEXT", "payment_terms": "TEXT", "submit_note": "TEXT",  # 特殊條款、付款條件、送審原因
                "approval_reasons": "TEXT",
-               "sent_mode": "TEXT"},                                # live／test：測試信箱寄出不算客戶已收到                         # 分級授權判斷依據（JSON）
+               "sent_mode": "TEXT",
+               "approved_hash": "TEXT"},                            # 最後一關核准時的內容指紋                                # live／test：測試信箱寄出不算客戶已收到                         # 分級授權判斷依據（JSON）
     "weekly_reports": {"manager_note": "TEXT", "note_by": "TEXT", "note_at": "TEXT"},   # 主管批註
     # 帳號資料掛在人員名單上；password_hash 為 PBKDF2 加鹽雜湊。舊版的 pin_hash 欄位保留不動、不再使用
     "staff": {"email": "TEXT", "username": "TEXT", "password_hash": "TEXT", "account_status": "TEXT",
@@ -629,12 +682,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
     # 索引要等欄位補齊後才能建立
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_staff_username ON staff(username)")
+    conn.executescript(TRIGGERS)
     conn.commit()
 
 
 def _schema_version() -> int:
     import hashlib
-    raw = (SCHEMA + repr(sorted((t, sorted(c.items())) for t, c in MIGRATIONS.items()))).encode()
+    raw = (SCHEMA + TRIGGERS + repr(sorted((t, sorted(c.items())) for t, c in MIGRATIONS.items()))).encode()
     return int(hashlib.sha256(raw).hexdigest()[:7], 16)
 
 

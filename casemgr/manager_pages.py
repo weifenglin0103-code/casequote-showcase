@@ -764,6 +764,8 @@ def finance_page(conn, cfg, tid, me, today):
                     st.rerun()
                 except CaseError as e:
                     st.error(str(e))
+        from .controls_ui import finance_extras
+        finance_extras(conn, cfg, tid, me, today)
         ag = M.aging(conn, tid, today)
         if ag:
             st.markdown("**應收帳齡**")
@@ -1060,6 +1062,9 @@ def admin_center(conn, cfg, tid, me, today):
                     st.error(str(e))
         if role != "總經理":
             st.caption("規則由總經理調整。")
+        st.divider()
+        from .controls_ui import settings_panel
+        settings_panel(conn, tid, me, today)
     with t4:
         ev = conn.execute("SELECT e.at, c.case_no, e.kind, e.actor, e.detail FROM events e LEFT JOIN cases c ON c.id=e.case_id"
                           " WHERE e.tenant_id=? ORDER BY e.id DESC LIMIT 500", (tid,)).fetchall()

@@ -38,8 +38,20 @@ _PHONE = re.compile(r"(?<!\d)(?:\+?886[-\s]?|0)\d(?:[-\s]?\d){7,9}(?!\d)")
 _WS = re.compile(r"\s+")
 
 
+_NATID = re.compile(r"(?<![A-Za-z0-9])[A-Z][12489]\d{8}(?!\d)")                  # 身分證／居留證
+_TAXID = re.compile(r"(統一編號|統編)([:：\s]*)\d{8}(?!\d)")
+_CARD = re.compile(r"(?<!\d)\d{4}[-\s]\d{4}[-\s]\d{4}[-\s]\d{2,4}(?!\d)")          # 信用卡號（有分隔）
+_ACCT = re.compile(r"(帳號|帳戶|卡號)([:：\s]*)[\d-]{8,20}")
+
+
 def mask(text: str) -> str:
-    return _PHONE.sub("[電話]", _EMAIL.sub("[信箱]", text or ""))
+    """送進 AI 前遮蔽個資：信箱、電話、身分證字號、統編、卡號與帳號；金額與需求內容保留供擷取。"""
+    t = _EMAIL.sub("[信箱]", text or "")
+    t = _ACCT.sub(r"\1\2[帳號]", t)
+    t = _CARD.sub("[卡號]", t)
+    t = _TAXID.sub(r"\1\2[統編]", t)
+    t = _NATID.sub("[身分證]", t)
+    return _PHONE.sub("[電話]", t)
 
 
 def _norm(s: str) -> str:
@@ -144,6 +156,10 @@ def vet(fields, items: list[dict], masked_body: str) -> tuple[list[dict], list[s
             _validate_value(f, value)
         except CaseError as e:
             dropped.append(str(e))
+            continue
+        from .controls import negation_conflict
+        if negation_conflict(f, value, quote):          # 「不含維護」被讀成「含維護」：丟回人工判讀
+            dropped.append(f"{f.label}：原句含否定詞（{quote[:40]}），可能讀反，請人工判讀")
             continue
         ok.append({"field": f.code, "value": value, "quote": quote[:300], "approximate": bool(it.get("approximate"))})
     return ok, dropped

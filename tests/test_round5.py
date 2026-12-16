@@ -189,6 +189,7 @@ def test_finance_deposit_overdue_refund_cancel(conn):
     if conn.execute("SELECT status FROM quotes WHERE id=?", (q,)).fetchone()[0] != "已核准":
         approve_quote(conn, tid, q, "總經理B", note="例外核准：測試")
     conn.execute("UPDATE cases SET stage='簽約' WHERE id=?", (cid,))
+    conn.execute("DROP TRIGGER trg_quote_locked")     # 測試捷徑：直接設定合約金額（正式流程不允許改已核准報價）
     conn.execute("UPDATE quotes SET total_incl_tax=100000 WHERE id=?", (q,))
     conn.commit()
     dep = M.add_billing(conn, tid, cid, "訂金", 30000, TODAY - timedelta(days=5), "業務B")

@@ -41,7 +41,9 @@ def save_quote_version(conn, cfg: Config, tenant_id: int, case_id: int, q: Quote
     ev = AP.evaluate(conn, cfg, tenant_id, tenant0["industry"], price_ex_tax=q.price_ex_tax,
                      total_incl_tax=q.total_incl_tax, cost=q.cost, mgmt_fee=q.mgmt_fee,
                      suggested_ex_tax=q.suggested_ex_tax, special_terms=special_terms)
-    roles = ev["roles"]
+    from . import controls as CT                # 防拆單、成本表效期、逾期未收、信用額度（主管審查補強）
+    ev["reasons"] += CT.extra_reasons(conn, cfg, tenant_id, case, int(q.total_incl_tax), quote_date)
+    roles = ["業務主管"] + (["總經理"] if any(r["層級"] == "總經理" for r in ev["reasons"]) else [])
     ver = conn.execute("SELECT COALESCE(MAX(version),0)+1 AS v FROM quotes WHERE case_id=?",
                        (case_id,)).fetchone()["v"]
     conn.execute(f"UPDATE quotes SET status='作廢' WHERE case_id=? AND status IN ({','.join('?' * len(OPEN_STATUSES))})",
@@ -184,6 +186,9 @@ def approve_quote(conn, tenant_id: int, quote_id: int, approver: str, decision: 
     if cur.rowcount != 1:
         conn.rollback()
         raise CaseError("報價狀態已被變更，請重新整理後再試")
+    if status == "已核准":                       # 最後一關核准：記下內容指紋，寄送與匯出前比對
+        from .controls import stamp_approved
+        stamp_approved(conn, quote_id)
     log_event(conn, tenant_id, q["case_id"], f"報價{decision}", approver, version=q["version"], role=role,
               status=status, note=note)
     conn.commit()
@@ -218,6 +223,9 @@ def sendable_problems(conn, tenant_id: int, quote_id: int) -> list[str]:
     q = get_quote(conn, tenant_id, quote_id)
     case = get_case(conn, tenant_id, q["case_id"])
     problems = []
+    from .controls import tamper_problem
+    if tamper_problem(q):
+        problems.append(tamper_problem(q))
     if q["status"] != "已核准":
         problems.append(f"報價狀態為「{q['status']}」，不是已核准")
     latest = conn.execute("SELECT MAX(version) AS v FROM quotes WHERE case_id=?", (q["case_id"],)).fetchone()["v"]

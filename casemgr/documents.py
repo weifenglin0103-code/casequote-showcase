@@ -15,12 +15,17 @@ from .quotes import get_quote, quote_valid_until
 # 客戶文件只能使用以下欄位（報價單範本的欄位；不含成本、管理費、毛利率與公司底價）
 CUSTOMER_FIELDS = ("vendor", "quote_no", "quote_date", "valid_until", "valid_days", "company", "contact_name",
                    "contact_email", "owner_name", "owner_email", "services", "included", "excluded",
-                   "price_ex_tax", "tax", "total_incl_tax")
+                   "price_ex_tax", "tax", "total_incl_tax", "approval_ref")
 
 
 def customer_quote_data(conn, cfg: Config, tenant_id: int, quote_id: int) -> dict:
     from .costing import confirmed_values
+    from .controls import short_ref, tamper_problem
     q = get_quote(conn, tenant_id, quote_id)
+    bad = tamper_problem(q)
+    if bad:
+        from .cases import CaseError
+        raise CaseError(bad)
     case = get_case(conn, tenant_id, q["case_id"])
     tenant = get_tenant(conn, tenant_id)
     vals = confirmed_values(conn, cfg, tenant_id, case["id"])
@@ -44,6 +49,7 @@ def customer_quote_data(conn, cfg: Config, tenant_id: int, quote_id: int) -> dic
         "price_ex_tax": q["price_ex_tax"],
         "tax": q["total_incl_tax"] - q["price_ex_tax"],
         "total_incl_tax": q["total_incl_tax"],
+        "approval_ref": short_ref(q),          # 核准版識別碼：版本＋核准指紋前 8 碼
     }
     assert set(data) <= set(CUSTOMER_FIELDS), "客戶文件出現白名單以外的欄位"
     return data
@@ -76,7 +82,7 @@ def build_quote_docx(data: dict) -> bytes:
     p.alignment = WD_ALIGN_PARAGRAPH.CENTER
 
     who = lambda n, e: "／".join(x for x in (n, e) if x)  # noqa: E731
-    _grid(doc, [("報價單號", data["quote_no"]), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
+    _grid(doc, [("報價單號", data["quote_no"]), ("核准版", data.get("approval_ref", "")), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
                 ("客戶名稱", data["company"]), ("窗口", who(data["contact_name"], data["contact_email"])),
                 ("負責業務", who(data["owner_name"], data["owner_email"]))], ("欄位", "內容"))
 
@@ -166,7 +172,7 @@ def build_quote_pdf(data: dict) -> bytes:
 
     w = A4[0] - 40 * mm
     story = [P("報　價　單", h1), P(data["vendor"], sub), Spacer(1, 6 * mm),
-             grid([("報價單號", data["quote_no"]), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
+             grid([("報價單號", data["quote_no"]), ("核准版", data.get("approval_ref", "")), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
                    ("客戶名稱", data["company"]), ("窗口", who(data["contact_name"], data["contact_email"])),
                    ("負責業務", who(data["owner_name"], data["owner_email"]))], ("欄位", "內容"), [35 * mm, w - 35 * mm]),
              P("項目明細", h2),
@@ -232,7 +238,7 @@ def build_quote_xlsx(data: dict) -> bytes:
             row += 1
         row += 1
 
-    table([("報價單號", data["quote_no"]), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
+    table([("報價單號", data["quote_no"]), ("核准版", data.get("approval_ref", "")), ("報價日", data["quote_date"]), ("有效期限", data["valid_until"]),
            ("客戶名稱", data["company"]), ("窗口", who(data["contact_name"], data["contact_email"])),
            ("負責業務", who(data["owner_name"], data["owner_email"]))], ("欄位", "內容"))
     table([(s["label"], s["desc"]) for s in data["services"]], ("項目", "數量與說明"))

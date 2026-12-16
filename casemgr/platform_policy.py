@@ -255,7 +255,7 @@ def support_view(conn, actor: dict, tenant_id: int, now: Optional[datetime] = No
 
 # ---------- 資料層隔離檢查（A5-10） ----------
 GLOBAL_TABLES = {"tenants", "admins", "admin_events", "login_attempts", "app_settings", "service_checks",
-                 "incidents", "service_plans", "perf_samples", "admin_drafts"}
+                 "incidents", "service_plans", "perf_samples", "admin_drafts", "maint_unlock"}
 
 
 def _tenant_path(conn, table: str) -> str:

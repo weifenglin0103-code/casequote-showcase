@@ -39,16 +39,24 @@ def demo_case_ids(conn, tenant_id: int) -> list[int]:
 def remove_demo(conn, tenant_id: int) -> int:
     ids = demo_case_ids(conn, tenant_id)
     if ids:
+        from .controls import maintenance
+        with maintenance(conn, tenant_id, ACTOR, "移除示範資料"):
+            _remove_ids(conn, ids)
+        log_event(conn, tenant_id, None, "移除示範資料", ACTOR, cases=len(ids))
+    conn.commit()
+    return len(ids)
+
+
+def _remove_ids(conn, ids) -> None:
+    if ids:
         marks = ",".join("?" * len(ids))
+        conn.execute(f"DELETE FROM change_orders WHERE case_id IN ({marks})", ids)
         conn.execute(f"DELETE FROM approvals WHERE quote_id IN (SELECT id FROM quotes WHERE case_id IN ({marks}))", ids)
         conn.execute(f"DELETE FROM quotes WHERE case_id IN ({marks})", ids)
         for t in CASE_TABLES:
             conn.execute(f"DELETE FROM {t} WHERE case_id IN ({marks})", ids)
         conn.execute(f"DELETE FROM events WHERE case_id IN ({marks})", ids)
         conn.execute(f"DELETE FROM cases WHERE id IN ({marks})", ids)
-        log_event(conn, tenant_id, None, "移除示範資料", ACTOR, cases=len(ids))
-    conn.commit()
-    return len(ids)
 
 
 def _owners(conn, tenant_id: int) -> list[str]:

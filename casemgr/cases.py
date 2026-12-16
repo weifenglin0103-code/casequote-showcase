@@ -373,6 +373,9 @@ def confirm_many(conn, cfg: Config, tenant_id: int, case_id: int, fields: list[s
         v = views.get(code)
         if v is None or v.status != "建議值":
             raise CaseError(f"「{v.field.label if v else code}」不是建議值，請逐欄確認")
+        from .controls import is_key_term
+        if is_key_term(v.field.label):         # 維護、保固、付款、驗收等關鍵條款必須逐項人工確認
+            raise CaseError(f"「{v.field.label}」是關鍵條款，請對照原文逐項確認，不能批次確認")
         confirm_field(conn, cfg, tenant_id, case_id, code, v.suggested, actor, reason, v.suggested_candidate_id)
         n += 1
     return n

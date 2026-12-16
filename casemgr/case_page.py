@@ -50,6 +50,12 @@ def render(conn, cfg, tid: int, me: dict, today: date, is_sales: bool, case_pick
     conn.commit()
     st.session_state["focus_case"] = cid
     case = get_case(conn, tid, cid)
+    from .controls import assert_case_access
+    try:                                   # 伺服器端檢查：業務只能開自己負責或協辦的案件
+        assert_case_access(conn, tid, case, me)
+    except CaseError as e:
+        st.error(str(e))
+        st.stop()
     can_edit = case["owner"] == actor
     todos = [t for t in TU.T.enrich(todo_items(conn, cfg, tid, today), today) if t["case_id"] == cid]
     groups = TU.T.by_case(todos)
@@ -235,6 +241,9 @@ def _comms(conn, cfg, tid, case, today, actor, can_edit, gemini_key, gemini_mode
 
 
 def _quotes(conn, cfg, tid, case, today, actor, can_edit):
+    from .controls_ui import change_order_panel
+    me = conn.execute("SELECT name, role FROM staff WHERE tenant_id=? AND name=? AND active=1", (tid, actor)).fetchone()
+    change_order_panel(conn, cfg, tid, case, dict(me) if me else {"name": actor, "role": ""}, today)
     vers = QT.versions(conn, tid, case["id"])
     rej = QT.latest_rejection(conn, tid, case["id"])
     if rej:
