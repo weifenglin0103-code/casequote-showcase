@@ -111,12 +111,13 @@ def settings_panel(conn, tid: int, me: dict, today: date) -> None:
         names = [r[0] for r in conn.execute("SELECT DISTINCT company_name FROM cases WHERE tenant_id=? ORDER BY 1", (tid,))]
         df = pd.DataFrame([{"客戶": n, "信用額度（含稅）": p["credit_limits"].get(n)} for n in names]
                           + [{"客戶": k, "信用額度（含稅）": v} for k, v in p["credit_limits"].items() if k not in names])
-        df["信用額度（含稅）"] = pd.array(df["信用額度（含稅）"].tolist(), dtype="Int64")   # 空白顯示空白，不顯示 None
+        df["信用額度（含稅）"] = [int(v) if v not in (None, "") and pd.notna(v) else 0 for v in df["信用額度（含稅）"]]   # 0＝不設
         ed = st.data_editor(df, hide_index=True, width="stretch", disabled=not is_gm or ["客戶"], key="ct_credit",
                             column_config={"信用額度（含稅）": st.column_config.NumberColumn(
-                                min_value=0, step=10000, format="localized", help="空白＝不設額度")})
+                                min_value=0, step=10000, format="localized", help="0＝不設額度")})
         if st.form_submit_button("儲存", type="primary", disabled=not is_gm):
-            lim = {r["客戶"]: int(r["信用額度（含稅）"]) for _, r in ed.iterrows() if pd.notna(r["信用額度（含稅）"])}
+            lim = {r["客戶"]: int(r["信用額度（含稅）"]) for _, r in ed.iterrows()
+                   if pd.notna(r["信用額度（含稅）"]) and int(r["信用額度（含稅）"]) > 0}
             try:
                 CT.set_policy(conn, tid, {"split_window_days": win, "cost_valid_days": cv, "overdue_gm_days": od,
                                           "credit_limits": lim}, me["name"])
